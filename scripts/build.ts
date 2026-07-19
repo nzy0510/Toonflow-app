@@ -19,6 +19,7 @@ const external = [
   "sharp",
   "mysql",
   "mysql2",
+  "mariadb",
   "pg",
   "pg-query-stream",
   "oracledb",

@@ -601,6 +601,12 @@ export default async (knex: Knex, forceInit: boolean = false): Promise<void> => 
             enable: 0,
           },
           {
+            id: "aitoearn",
+            inputValues: "{}",
+            models: "[]",
+            enable: 0,
+          },
+          {
             id: "klingai",
             inputValues: "{}",
             models: "[]",
