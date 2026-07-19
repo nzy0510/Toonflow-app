@@ -255662,10 +255662,11 @@ var init_modelTest = __esm({
       validateFields({
         modelName: external_exports.string(),
         type: external_exports.enum(["text", "video", "image", "tts"]),
-        id: external_exports.string()
+        id: external_exports.string(),
+        text: external_exports.string().min(1).optional()
       }),
       async (req, res) => {
-        const { modelName, type, id } = req.body;
+        const { modelName, type, id, text: text2 } = req.body;
         try {
           const requestFn = {
             text: { fnName: "textRequest" },
@@ -255701,6 +255702,7 @@ var init_modelTest = __esm({
           if (!selectedModel) return res.status(500).send(error50("\u672A\u627E\u5230\u6240\u9009\u6A21\u578B"));
           if (type == "tts") {
             requestFn.tts.modelData.voice = selectedModel.voices?.[0]?.voice || "";
+            requestFn.tts.modelData.text = text2 || requestFn.tts.modelData.text;
           }
           if (type == "video") {
             requestFn["video"].modelData = {

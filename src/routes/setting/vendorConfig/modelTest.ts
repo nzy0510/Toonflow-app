@@ -13,9 +13,10 @@ export default router.post(
     modelName: z.string(),
     type: z.enum(["text", "video", "image", "tts"]),
     id: z.string(),
+    text: z.string().min(1).optional(),
   }),
   async (req, res) => {
-    const { modelName, type, id } = req.body;
+    const { modelName, type, id, text } = req.body;
 
     try {
       const requestFn: Record<string, { fnName: string; modelData?: any }> = {
@@ -53,6 +54,7 @@ export default router.post(
       if (!selectedModel) return res.status(500).send(error("未找到所选模型"));
       if (type == "tts") {
         requestFn.tts.modelData.voice = selectedModel.voices?.[0]?.voice || "";
+        requestFn.tts.modelData.text = text || requestFn.tts.modelData.text;
       }
       if (type == "video") {
         requestFn["video"].modelData = {
