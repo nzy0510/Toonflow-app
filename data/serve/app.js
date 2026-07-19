@@ -236949,7 +236949,7 @@ async function urlToBase642(url4, retries = 3, delay2 = 1e3) {
 function referenceList2imageBase642(id, input) {
   const version3 = utils_default.vendor.getVendor(id).version;
   if (!version3 || isNaN(parseFloat(version3)) || parseFloat(version3) < 2) {
-    input.imageBase64 = input.referenceList.map((item) => item.base64);
+    input.imageBase64 = (input.referenceList || []).map((item) => item.base64);
     return input;
   }
   return input;
