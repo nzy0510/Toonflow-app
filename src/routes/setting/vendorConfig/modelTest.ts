@@ -11,7 +11,7 @@ export default router.post(
   "/",
   validateFields({
     modelName: z.string(),
-    type: z.enum(["text", "video", "image"]),
+    type: z.enum(["text", "video", "image", "tts"]),
     id: z.string(),
   }),
   async (req, res) => {
@@ -31,6 +31,16 @@ export default router.post(
           },
         },
         video: { fnName: "videoRequest", modelData: {} },
+        tts: {
+          fnName: "ttsRequest",
+          modelData: {
+            text: "你好，这是一段 Toonflow 的豆包语音合成测试。",
+            voice: "",
+            speechRate: 0,
+            pitchRate: 0,
+            volume: 0,
+          },
+        },
       } as const;
       const vendorConfigData = await u.db("o_vendorConfig").where("id", id).first();
 
@@ -40,6 +50,10 @@ export default router.post(
       const modelList = await u.vendor.getModelList(vendorConfigData.id!);
 
       const selectedModel = modelList.find((i: any) => i.modelName == modelName);
+      if (!selectedModel) return res.status(500).send(error("未找到所选模型"));
+      if (type == "tts") {
+        requestFn.tts.modelData.voice = selectedModel.voices?.[0]?.voice || "";
+      }
       if (type == "video") {
         requestFn["video"].modelData = {
           model: modelName,
@@ -87,12 +101,14 @@ export default router.post(
         const aiTypeFn = {
           image: "Image",
           video: "Video",
+          tts: "Audio",
         } as const;
-        const reqFn = await u.Ai[aiTypeFn[type as "image" | "video"]](`${id}:${modelName}`).run({
+        const reqFn = await u.Ai[aiTypeFn[type as "image" | "video" | "tts"]](`${id}:${modelName}`).run({
           ...reqConfig.modelData,
         });
-        await reqFn.save(type == "video" ? "test.mp4" : "testImage.jpg");
-        const resultUrl = await u.oss.getFileUrl(type == "video" ? "test.mp4" : "testImage.jpg");
+        const testFile = type == "video" ? "test.mp4" : type == "tts" ? "test.mp3" : "testImage.jpg";
+        await reqFn.save(testFile);
+        const resultUrl = await u.oss.getFileUrl(testFile);
         res.status(200).send(success(resultUrl));
       }
     } catch (err) {

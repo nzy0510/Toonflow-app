@@ -289,6 +289,15 @@ interface VideoConfig {
   mode: VideoMode[];
 }
 
+interface TTSConfig {
+  text: string;
+  voice: string;
+  speechRate: number;
+  pitchRate: number;
+  volume: number;
+  referenceList?: Extract<ReferenceList, { type: "audio" }>[];
+}
+
 class AiVideo {
   private key: `${string}:${string}`;
   private result: string = "";
@@ -327,7 +336,7 @@ class AiAudio {
   constructor(key: `${string}:${string}`) {
     this.key = key;
   }
-  async run(input: VideoConfig, taskRecord?: TaskRecord) {
+  async run(input: TTSConfig, taskRecord?: TaskRecord) {
     const modelName = await resolveModelName(this.key);
     const exec = async (mn: `${string}:${string}`) => {
       try {
@@ -337,7 +346,9 @@ class AiAudio {
 
         if (this.result.startsWith("http")) this.result = await urlToBase64(this.result);
         return this;
-      } catch (e) {}
+      } catch (e) {
+        throw e;
+      }
     };
     if (taskRecord) {
       return withTaskRecord(this.key, taskRecord.taskClass, taskRecord.describe, taskRecord.relatedObjects, taskRecord.projectId, exec);
