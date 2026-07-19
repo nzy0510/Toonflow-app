@@ -237909,6 +237909,7 @@ var init_generateAudio = __esm({
     "use strict";
     import_express13 = __toESM(require_express2());
     init_utils3();
+    init_db();
     init_zod();
     init_responseFormat();
     init_middleware();
@@ -237938,7 +237939,7 @@ var init_generateAudio = __esm({
           savePath = `/${projectId}/assets/audio/${utils_default.uuid()}.mp3`;
           const audio = await utils_default.Ai.Audio(model).run({ text: text2, voice, speechRate, pitchRate, volume, referenceList: [] });
           await audio.save(savePath);
-          const result = await utils_default.db.transaction(async (trx) => {
+          const result = await db.transaction(async (trx) => {
             const [audioAssetId] = await trx("o_assets").insert({
               name: name28,
               describe: describe4,

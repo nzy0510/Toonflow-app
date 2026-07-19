@@ -1,5 +1,6 @@
 import express from "express";
 import u from "@/utils";
+import { db } from "@/utils/db";
 import { z } from "zod";
 import { error, success } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
@@ -34,7 +35,7 @@ export default router.post(
       const audio = await u.Ai.Audio(model).run({ text, voice, speechRate, pitchRate, volume, referenceList: [] });
       await audio.save(savePath);
 
-      const result = await u.db.transaction(async (trx) => {
+      const result = await db.transaction(async (trx) => {
         const [audioAssetId] = await trx("o_assets").insert({
           name,
           describe,
