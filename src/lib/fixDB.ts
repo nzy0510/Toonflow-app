@@ -194,6 +194,10 @@ export default async (knex: Knex): Promise<void> => {
   if (Number(aitoearnVer) < 1.1) {
     u.vendor.writeCode("aitoearn", vendorData["aitoearn.ts"]);
   }
+  const volcengineAgentPlanVoiceVer = await u.vendor.getVendor("volcengineAgentPlanVoice").version;
+  if (Number(volcengineAgentPlanVoiceVer) < 1.1) {
+    u.vendor.writeCode("volcengineAgentPlanVoice", vendorData["volcengineAgentPlanVoice.ts"]);
+  }
 };
 
 async function tempOnsert(tsCode: string) {

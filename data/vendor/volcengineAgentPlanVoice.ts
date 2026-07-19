@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 火山方舟 Agent Plan 语音
- * @version 1.0
+ * @version 1.1
  */
 
 interface TTSModel {
@@ -44,7 +44,7 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "volcengineAgentPlanVoice",
-  version: "1.0",
+  version: "1.1",
   author: "Toonflow",
   name: "火山方舟 Agent Plan 语音",
   description:
@@ -70,7 +70,6 @@ const vendor: VendorConfig = {
       modelName: "seed-tts-2.0",
       type: "tts",
       voices: [
-        { title: "甜美桃子", voice: "zh_female_tianmeitaozi_mars_bigtts" },
         { title: "Vivi", voice: "zh_female_vv_uranus_bigtts" },
         { title: "悬疑解说", voice: "zh_male_xuanyijieshuo_uranus_bigtts" },
         { title: "刘飞", voice: "zh_male_liufei_uranus_bigtts" },
