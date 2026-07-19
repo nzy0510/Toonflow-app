@@ -239508,7 +239508,7 @@ var init_getModelList = __esm({
     getModelList_default = router38.post(
       "/",
       validateFields({
-        type: external_exports.enum(["text", "image", "video", "all"])
+        type: external_exports.enum(["text", "image", "video", "tts", "all"])
       }),
       async (req, res) => {
         const { type } = req.body;
