@@ -3,11 +3,6 @@
  * @version 1.0
  */
 
-type ImageReference = {
-  type: "image";
-  base64: string;
-};
-
 interface TextModel {
   name: string;
   modelName: string;
@@ -36,7 +31,6 @@ interface TTSModel {
 
 interface ImageConfig {
   prompt: string;
-  referenceList?: ImageReference[];
   size: "1K" | "2K" | "4K";
   aspectRatio: `${number}:${number}`;
 }
@@ -59,7 +53,6 @@ interface VendorConfig {
   models: ImageModel[];
 }
 
-declare const logger: (message: unknown) => void;
 declare const exports: {
   vendor: VendorConfig;
   textRequest: (model: TextModel, think: boolean, thinkLevel: 0 | 1 | 2 | 3) => never;
@@ -75,7 +68,7 @@ const vendor: VendorConfig = {
   version: "1.0",
   author: "Toonflow",
   name: "AiToEarn",
-  description: "AiToEarn 图片模型接入，支持 GPT Image 2 文生图和单图编辑。",
+  description: "AiToEarn 图片模型接入，支持 GPT Image 2 文生图。",
   icon: "",
   inputs: [
     {
@@ -102,9 +95,45 @@ const vendor: VendorConfig = {
       name: "GPT Image 2",
       modelName: "gpt-image-2",
       type: "image",
-      mode: ["text", "singleImage"],
+      mode: ["text"],
     },
   ],
+};
+
+const IMAGE_SIZE_MAP: Record<ImageConfig["size"], Record<string, string>> = {
+  "1K": {
+    "1:1": "1024x1024",
+    "3:2": "1536x1024",
+    "2:3": "1024x1536",
+    "4:3": "1408x1056",
+    "3:4": "1056x1408",
+    "5:4": "1360x1088",
+    "4:5": "1088x1360",
+    "16:9": "1536x864",
+    "9:16": "864x1536",
+  },
+  "2K": {
+    "1:1": "1920x1920",
+    "3:2": "2304x1536",
+    "2:3": "1536x2304",
+    "4:3": "2176x1632",
+    "3:4": "1632x2176",
+    "5:4": "2080x1664",
+    "4:5": "1664x2080",
+    "16:9": "2560x1440",
+    "9:16": "1440x2560",
+  },
+  "4K": {
+    "1:1": "2880x2880",
+    "3:2": "3504x2336",
+    "2:3": "2336x3504",
+    "4:3": "3264x2448",
+    "3:4": "2448x3264",
+    "5:4": "3200x2560",
+    "4:5": "2560x3200",
+    "16:9": "3840x2160",
+    "9:16": "2160x3840",
+  },
 };
 
 function getBaseUrl(): string {
@@ -127,13 +156,7 @@ function getErrorMessage(payload: any, fallback: string): string {
 }
 
 function getImageResult(payload: any): string {
-  const items = Array.isArray(payload?.data?.list)
-    ? payload.data.list
-    : Array.isArray(payload?.data)
-      ? payload.data
-      : Array.isArray(payload?.list)
-        ? payload.list
-        : [];
+  const items = Array.isArray(payload?.data?.list) ? payload.data.list : [];
   const image = items.find((item: any) => item?.url || item?.b64_json);
   if (image?.url) return image.url;
   if (image?.b64_json) return image.b64_json;
@@ -159,31 +182,25 @@ async function requestImage(path: string, body: Record<string, unknown>): Promis
   return getImageResult(payload);
 }
 
+function getImageSize(size: ImageConfig["size"], aspectRatio: ImageConfig["aspectRatio"]): string {
+  const imageSize = IMAGE_SIZE_MAP[size]?.[aspectRatio];
+  if (!imageSize) throw new Error(`AiToEarn不支持图片尺寸 ${size} / ${aspectRatio}`);
+  return imageSize;
+}
+
 const textRequest = (): never => {
   throw new Error("AiToEarn供应商当前仅配置了图片模型");
 };
 
 const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<string> => {
-  const references = (config.referenceList || []).filter((item) => item.type === "image" && item.base64);
-  const commonBody = {
+  return requestImage("/image/generate", {
     model: model.modelName,
     prompt: config.prompt || "",
     n: 1,
     response_format: "url",
-    size: config.size,
-    aspectRatio: config.aspectRatio,
+    size: getImageSize(config.size, config.aspectRatio),
     source: "plugin",
-  };
-
-  if (references.length > 0) {
-    if (references.length > 1) logger(`AiToEarn单图编辑仅使用第一张参考图，已忽略其余 ${references.length - 1} 张`);
-    return requestImage("/image/edit", {
-      ...commonBody,
-      image: references[0].base64,
-    });
-  }
-
-  return requestImage("/image/generate", commonBody);
+  });
 };
 
 const videoRequest = (): never => {
