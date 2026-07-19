@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - AiToEarn
- * @version 1.0
+ * @version 1.1
  */
 
 interface TextModel {
@@ -17,10 +17,15 @@ interface ImageModel {
   mode: ("text" | "singleImage" | "multiReference")[];
 }
 
+type VideoMode = "text" | "singleImage";
+
 interface VideoModel {
   name: string;
   modelName: string;
   type: "video";
+  mode: VideoMode[];
+  audio: false;
+  durationResolutionMap: { duration: number[]; resolution: string[] }[];
 }
 
 interface TTSModel {
@@ -33,6 +38,15 @@ interface ImageConfig {
   prompt: string;
   size: "1K" | "2K" | "4K";
   aspectRatio: `${number}:${number}`;
+}
+
+interface VideoConfig {
+  duration: number;
+  resolution: string;
+  aspectRatio: "16:9" | "9:16";
+  prompt: string;
+  referenceList?: { type: "image"; sourceType: "base64"; base64: string }[];
+  mode: VideoMode[];
 }
 
 interface VendorConfig {
@@ -50,14 +64,24 @@ interface VendorConfig {
     placeholder?: string;
   }[];
   inputValues: Record<string, string>;
-  models: ImageModel[];
+  models: (ImageModel | VideoModel)[];
 }
+
+interface PollResult {
+  completed: boolean;
+  data?: string;
+  error?: string;
+}
+
+declare const pollTask: (fn: () => Promise<PollResult>, interval?: number, timeout?: number) => Promise<PollResult>;
+declare const axios: any;
+declare const decodeBase64: (value: string) => any;
 
 declare const exports: {
   vendor: VendorConfig;
   textRequest: (model: TextModel, think: boolean, thinkLevel: 0 | 1 | 2 | 3) => never;
   imageRequest: (config: ImageConfig, model: ImageModel) => Promise<string>;
-  videoRequest: (config: unknown, model: VideoModel) => never;
+  videoRequest: (config: VideoConfig, model: VideoModel) => Promise<string>;
   ttsRequest: (config: unknown, model: TTSModel) => never;
   checkForUpdates: () => Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }>;
   updateVendor: () => Promise<string>;
@@ -65,10 +89,10 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "aitoearn",
-  version: "1.0",
+  version: "1.1",
   author: "Toonflow",
   name: "AiToEarn",
-  description: "AiToEarn 图片模型接入，支持 GPT Image 2 文生图。",
+  description: "AiToEarn 图片与视频模型接入，支持 GPT Image 2 文生图和 Seedance 视频生成。",
   icon: "",
   inputs: [
     {
@@ -96,6 +120,14 @@ const vendor: VendorConfig = {
       modelName: "gpt-image-2",
       type: "image",
       mode: ["text"],
+    },
+    {
+      name: "Seedance 2 Beta（默认 1080p / 12s）",
+      modelName: "seedance-2-beta-1080p",
+      type: "video",
+      mode: ["text", "singleImage"],
+      audio: false,
+      durationResolutionMap: [{ duration: [12], resolution: ["1080p"] }],
     },
   ],
 };
@@ -142,6 +174,11 @@ function getBaseUrl(): string {
   return baseUrl;
 }
 
+function getAssetsBaseUrl(): string {
+  const baseUrl = getBaseUrl();
+  return baseUrl.endsWith("/ai") ? baseUrl.slice(0, -3) : baseUrl;
+}
+
 function getHeaders(): Record<string, string> {
   const apiKey = (vendor.inputValues.apiKey || "").trim().replace(/^Bearer\s+/i, "");
   if (!apiKey) throw new Error("缺少API Key");
@@ -182,6 +219,86 @@ async function requestImage(path: string, body: Record<string, unknown>): Promis
   return getImageResult(payload);
 }
 
+async function requestJson(url: string, options: RequestInit): Promise<any> {
+  const response = await fetch(url, options);
+  const responseText = await response.text();
+  let payload: any;
+  try {
+    payload = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    throw new Error(`AiToEarn返回了无法解析的响应：${responseText || response.statusText}`);
+  }
+  if (!response.ok || (typeof payload?.code === "number" && payload.code !== 0)) {
+    throw new Error(getErrorMessage(payload, `AiToEarn请求失败（HTTP ${response.status}）`));
+  }
+  return payload;
+}
+
+function assertVideoConfig(config: VideoConfig, model: VideoModel, capabilities: any[]): void {
+  const capability = capabilities.find((item: any) => item?.name === model.modelName);
+  if (!capability) throw new Error(`当前 API Key 不可使用视频模型 ${model.modelName}`);
+
+  const validate = (values: unknown, value: unknown, label: string) => {
+    if (!Array.isArray(values) || values.length === 0 || values.includes(value)) return;
+    throw new Error(`AiToEarn 模型 ${model.modelName} 不支持${label} ${value}`);
+  };
+
+  validate(capability.resolutions, config.resolution, "分辨率");
+  validate(capability.aspectRatios, config.aspectRatio, "画面比例");
+  validate(capability.durations, config.duration, "时长");
+  const hasImage = (config.referenceList || []).some((item) => item.type === "image" && item.base64);
+  const mode = hasImage ? "image2video" : "text2video";
+  if (Array.isArray(capability.pricing) && capability.pricing.length > 0) {
+    const supported = capability.pricing.some(
+      (item: any) =>
+        item?.resolution === config.resolution &&
+        item?.aspectRatio === config.aspectRatio &&
+        item?.duration === config.duration &&
+        (!item?.mode || item.mode === mode),
+    );
+    if (!supported) throw new Error(`AiToEarn 模型 ${model.modelName} 不支持该分辨率、比例、时长和模式组合`);
+  } else {
+    validate(capability.modes, mode, "生成模式");
+  }
+}
+
+function getImageFileExtension(mimeType: string): string {
+  if (mimeType === "image/jpeg") return "jpg";
+  if (mimeType === "image/webp") return "webp";
+  return "png";
+}
+
+async function uploadReferenceImage(base64: string): Promise<string> {
+  const mimeType = base64.match(/^data:([^;]+);base64,/)?.[1] || "image/png";
+  const file = decodeBase64(base64);
+  const filename = `toonflow-reference-${Date.now()}.${getImageFileExtension(mimeType)}`;
+  const signPayload = await requestJson(`${getAssetsBaseUrl()}/assets/uploadSign`, {
+    method: "POST",
+    headers: getHeaders(),
+    body: JSON.stringify({ filename, type: "temp", size: file.length }),
+  });
+  const sign = signPayload?.data;
+  if (!sign?.id || !sign?.uploadUrl) throw new Error("AiToEarn未返回参考图上传地址");
+
+  if (sign.uploadFields && Object.keys(sign.uploadFields).length > 0) {
+    const formData: any = new FormData();
+    for (const [key, value] of Object.entries(sign.uploadFields)) formData.append(key, String(value));
+    formData.append("file", file, { filename, contentType: mimeType });
+    await axios.post(sign.uploadUrl, formData, { headers: formData.getHeaders() });
+  } else {
+    await axios.put(sign.uploadUrl, file, { headers: { "Content-Type": mimeType } });
+  }
+
+  const confirmed = await requestJson(`${getAssetsBaseUrl()}/assets/${sign.id}/confirm`, {
+    method: "POST",
+    headers: getHeaders(),
+    body: "{}",
+  });
+  const url = confirmed?.data?.url || sign.url;
+  if (!url) throw new Error("AiToEarn未返回已上传参考图地址");
+  return url;
+}
+
 function getImageSize(size: ImageConfig["size"], aspectRatio: ImageConfig["aspectRatio"]): string {
   const imageSize = IMAGE_SIZE_MAP[size]?.[aspectRatio];
   if (!imageSize) throw new Error(`AiToEarn不支持图片尺寸 ${size} / ${aspectRatio}`);
@@ -189,7 +306,7 @@ function getImageSize(size: ImageConfig["size"], aspectRatio: ImageConfig["aspec
 }
 
 const textRequest = (): never => {
-  throw new Error("AiToEarn供应商当前仅配置了图片模型");
+  throw new Error("AiToEarn供应商当前未配置文本模型");
 };
 
 const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<string> => {
@@ -203,16 +320,62 @@ const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<str
   });
 };
 
-const videoRequest = (): never => {
-  throw new Error("AiToEarn供应商当前仅配置了图片模型");
+const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
+  const modelPayload = await requestJson(`${getBaseUrl()}/models/video/generation`, {
+    method: "GET",
+    headers: getHeaders(),
+  });
+  const capabilities = Array.isArray(modelPayload?.data) ? modelPayload.data : [];
+  assertVideoConfig(config, model, capabilities);
+
+  const image = (config.referenceList || []).find((item) => item.type === "image" && item.base64);
+  const body: Record<string, unknown> = {
+    model: model.modelName,
+    prompt: config.prompt || "",
+    resolution: config.resolution,
+    ratio: config.aspectRatio,
+    duration: config.duration,
+  };
+  if (image) body.images = [await uploadReferenceImage(image.base64)];
+
+  const submitPayload = await requestJson(`${getBaseUrl()}/video/generations`, {
+    method: "POST",
+    headers: getHeaders(),
+    body: JSON.stringify(body),
+  });
+  const taskId = submitPayload?.data?.id;
+  if (!taskId) throw new Error("AiToEarn未返回视频任务ID");
+
+  const result = await pollTask(
+    async () => {
+      const taskPayload = await requestJson(`${getBaseUrl()}/video/generations/${taskId}`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      const task = taskPayload?.data || {};
+      const status = String(task.status || "").toLowerCase();
+      if (["succeeded", "success", "completed", "done"].includes(status)) {
+        return task.videoUrl ? { completed: true, data: task.videoUrl } : { completed: true, error: "AiToEarn视频任务完成但未返回地址" };
+      }
+      if (["failed", "error", "cancelled", "canceled"].includes(status)) {
+        return { completed: true, error: getErrorMessage(task, "AiToEarn视频生成失败") };
+      }
+      return { completed: false };
+    },
+    3000,
+    1200000,
+  );
+  if (result.error) throw new Error(result.error);
+  if (!result.data) throw new Error("AiToEarn视频生成超时或未返回结果");
+  return result.data;
 };
 
 const ttsRequest = (): never => {
-  throw new Error("AiToEarn供应商当前仅配置了图片模型");
+  throw new Error("AiToEarn供应商当前未配置语音模型");
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "1.0", notice: "" };
+  return { hasUpdate: false, latestVersion: "1.1", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {

@@ -30,6 +30,7 @@ export default function runCode(code: string, vendor?: Record<string, any>) {
     createGoogleGenerativeAI,
     zipImage,
     zipImageResolution,
+    decodeBase64,
     urlToBase64,
     mergeImages,
     pollTask,
@@ -77,6 +78,10 @@ export async function zipImageResolution(completeBase64: string, width: number, 
   const buffer = Buffer.from(completeBase64.split(",")[1], "base64");
   const out = await sharp(buffer).resize(width, height).toBuffer();
   return `data:image/jpeg;base64,${out.toString("base64")}`;
+}
+
+function decodeBase64(value: string): Buffer {
+  return Buffer.from(value.replace(/^data:[^;]+;base64,/, ""), "base64");
 }
 
 //url转Base64

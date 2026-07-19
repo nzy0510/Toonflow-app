@@ -190,6 +190,10 @@ export default async (knex: Knex): Promise<void> => {
   if (Number(toonflowVer) < 3.2) {
     u.vendor.writeCode("toonflow", vendorData["toonflow.ts"]);
   }
+  const aitoearnVer = await u.vendor.getVendor("aitoearn").version;
+  if (Number(aitoearnVer) < 1.1) {
+    u.vendor.writeCode("aitoearn", vendorData["aitoearn.ts"]);
+  }
 };
 
 async function tempOnsert(tsCode: string) {
