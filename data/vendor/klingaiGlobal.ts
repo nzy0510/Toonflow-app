@@ -3,7 +3,8 @@
  * @version 1.0
  */
 
-type VideoMode = "text" | "singleImage" | "startEndRequired";
+type ReferenceType = "imageReference" | "videoReference";
+type VideoMode = "text" | "singleImage" | "startEndRequired" | `${ReferenceType}:${number}`[];
 
 interface VideoModel {
   name: string;
@@ -39,7 +40,7 @@ interface VideoConfig {
   duration: number;
   resolution: string;
   prompt: string;
-  referenceList?: { type: "image"; sourceType: "base64"; base64: string }[];
+  referenceList?: { type: "image" | "video" | "audio"; sourceType: "base64"; base64: string }[];
   audio?: boolean;
   mode: VideoMode[];
 }
@@ -109,6 +110,14 @@ const vendor: VendorConfig = {
       audio: "optional",
       durationResolutionMap: [{ duration: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p", "1080p", "4k"] }],
     },
+    {
+      name: "Kling 3.0 Omni（图片/特征视频参考）",
+      modelName: "kling-3.0-omni",
+      type: "video",
+      mode: ["text", "singleImage", "startEndRequired", ["imageReference:7", "videoReference:1"]],
+      audio: "optional",
+      durationResolutionMap: [{ duration: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p", "1080p"] }],
+    },
   ],
 };
 
@@ -120,6 +129,11 @@ const getHeaders = () => ({
 });
 
 const getImageInput = (base64: string): string => (base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}`);
+
+const getReferenceInput = (base64: string, type: "image" | "video"): string => {
+  if (base64.startsWith("data:")) return base64;
+  return `data:${type === "image" ? "image/jpeg" : "video/mp4"};base64,${base64}`;
+};
 
 const getTaskVideoUrl = (task: any): string | undefined => {
   const outputs = task?.outputs || task?.task_result?.videos || [];
@@ -160,7 +174,31 @@ const submitAndPoll = async (path: string, body: any): Promise<string> => {
 const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
   if (!vendor.inputValues.apiKey) throw new Error("缺少可灵AI国际 API Key");
 
-  const imageRefs = config.referenceList || [];
+  if (model.modelName === "kling-3.0-omni") {
+    const imageRefs = (config.referenceList || []).filter((item) => item.type === "image");
+    const videoRefs = (config.referenceList || []).filter((item) => item.type === "video");
+    const audioRefs = (config.referenceList || []).filter((item) => item.type === "audio");
+    if (audioRefs.length) throw new Error("Kling 3.0 Omni 不支持直接音频参考；请先在可灵创建 Voice/Element 后绑定使用");
+
+    const contents: any[] = [{ type: "prompt", text: config.prompt || "根据参考素材生成视频" }];
+    if (config.mode.includes("startEndRequired")) {
+      if (imageRefs.length < 2) throw new Error("首尾帧模式需要两张参考图");
+      contents.push({ type: "first_frame", url: getReferenceInput(imageRefs[0].base64, "image"), id: "first_frame" });
+      contents.push({ type: "last_frame", url: getReferenceInput(imageRefs[1].base64, "image"), id: "last_frame" });
+    } else if (config.mode.includes("singleImage") && imageRefs[0]) {
+      contents.push({ type: "first_frame", url: getReferenceInput(imageRefs[0].base64, "image"), id: "first_frame" });
+    } else {
+      imageRefs.forEach((item, index) => contents.push({ type: "refer_image", url: getReferenceInput(item.base64, "image"), id: `image_${index + 1}` }));
+    }
+    videoRefs.forEach((item, index) => contents.push({ type: "feature_video", url: getReferenceInput(item.base64, "video"), id: `video_${index + 1}` }));
+
+    return submitAndPoll(`/omni-video/${model.modelName}`, {
+      contents,
+      settings: { resolution: config.resolution || "720p", duration: config.duration || 5, audio: config.audio ? "native" : "off", multi_shot: false },
+    });
+  }
+
+  const imageRefs = (config.referenceList || []).filter((item) => item.type === "image");
   const isImageMode = config.mode.includes("singleImage") || config.mode.includes("startEndRequired");
   if (isImageMode) {
     if (!imageRefs.length) throw new Error("图生视频模式需要至少一张参考图");
