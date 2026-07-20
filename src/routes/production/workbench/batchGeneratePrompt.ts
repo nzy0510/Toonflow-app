@@ -6,6 +6,7 @@ import { success, error } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
 import fs from "fs/promises";
 import path from "path";
+import { getTrackStoryboards, isSeedance2Model } from "@/lib/videoPromptContext";
 const router = express.Router();
 
 export default router.post(
@@ -58,7 +59,7 @@ export default router.post(
         if (modelLower.includes("wan") && modelLower.includes("2.6")) {
           // wan2.6 系列 => 单图首尾帧模式
           fileName = "wan2.6Single-imageFirstFrameMode.md";
-        } else if (/seedance.*2[.\-]0/i.test(modelLower)) {
+        } else if (isSeedance2Model(modelData)) {
           // seedance 2.0 / 2-0 系列
           fileName = "seedance2Multi-parameterMode.md";
         } else if (mode === "startEndRequired" || mode === "endFrameOptional" || mode === "startFrameOptional") {
@@ -100,26 +101,12 @@ export default router.post(
       const limit = pLimit(concurrentCount ?? 5);
       const tasks = trackData.map((track: { trackId: number; info: { id: number; sources: string }[] }) =>
         limit(async () => {
+          try {
           // 查询参数
           const images = await Promise.all(
-            track.info.map(async (item: { id: number; sources: string }) => {
-              if (item.sources === "storyboard") {
-                // 查询分镜主信息
-                const storyboard = await u
-                  .db("o_storyboard")
-                  .where("o_storyboard.id", item.id)
-                  .select("videoDesc", "prompt", "track", "duration", "shouldGenerateImage")
-                  .first();
-                // 查询分镜关联的资产ID
-                const assetRows = await u.db("o_assets2Storyboard").where("storyboardId", item.id).orderBy("rowid").select("assetId");
-                const associateAssetsIds = assetRows.map((row: any) => row.assetId);
-                return {
-                  ...storyboard,
-                  associateAssetsIds,
-                  _type: "storyboard",
-                };
-              }
-              if (item.sources === "assets") {
+            track.info
+              .filter((item: { sources: string }) => item.sources === "assets")
+              .map(async (item: { id: number; sources: string }) => {
                 // 查询素材
                 const assetsData = await u
                   .db("o_assets")
@@ -131,13 +118,13 @@ export default router.post(
                   ...assetsData,
                   _type: "assets",
                 };
-              }
-            }),
+              }),
           );
 
-          // 拆分 assets 和 storyboard
+          // 参考资产由前端选择；剧情分镜必须始终以轨道数据为准。
           const assets: any[] = [];
-          const storyboard: any[] = [];
+          const storyboard = await getTrackStoryboards(u.db, track.trackId, projectId);
+          if (!storyboard.length) throw new Error("当前视频轨道没有可用的分镜文字");
           for (const item of images) {
             if (!item) continue;
             if (item._type === "assets")
@@ -146,15 +133,6 @@ export default router.post(
                 type: item.type,
                 name: item.name,
                 filePath: item.filePath,
-              });
-            if (item._type === "storyboard")
-              storyboard.push({
-                videoDesc: item.videoDesc,
-                prompt: item.prompt,
-                track: item.track,
-                duration: item.duration,
-                associateAssetsIds: item.associateAssetsIds,
-                shouldGenerateImage: item.shouldGenerateImage,
               });
           }
 
@@ -172,7 +150,6 @@ export default router.post(
           )},
           `;
 
-          try {
             const { text } = await u.Ai.Text("universalAi").invoke({
               system: videoPromptGeneration,
               messages: [
@@ -203,7 +180,7 @@ export default router.post(
       );
 
       // 后台执行，不等待结果
-      Promise.all(tasks);
+      void Promise.all(tasks).catch((err) => console.error("[批量生成视频提示词失败]", u.error(err).message));
       res.status(200).send(success("开始生成提示词"));
     } catch (e) {
       res.status(400).send(error(u.error(e).message));
