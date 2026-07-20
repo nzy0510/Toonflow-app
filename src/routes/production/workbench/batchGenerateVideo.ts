@@ -29,6 +29,7 @@ export default router.post(
           z.object({
             id: z.number(),
             sources: z.string(),
+            fileType: z.enum(["image", "video", "audio"]).optional(),
           }),
         ),
         trackId: z.number(),
@@ -57,7 +58,7 @@ export default router.post(
 
     // 为每个 track 预处理数据并插入数据库，返回任务列表
     const tasks = await Promise.all(
-      (trackData as { uploadData: { id: number; sources: string }[]; trackId: number; prompt: string; duration: number }[]).map(async (track) => {
+      (trackData as { uploadData: { id: number; sources: string; fileType?: "image" | "video" | "audio" }[]; trackId: number; prompt: string; duration: number }[]).map(async (track) => {
         const { uploadData, trackId, prompt, duration } = track;
 
         // 查询出图片数据
@@ -74,7 +75,7 @@ export default router.post(
                 .leftJoin("o_image", "o_assets.imageId", "o_image.id")
                 .select("o_image.filePath", "o_image.type")
                 .first();
-              return { path: filePath?.filePath, sources: filePath.type };
+              return { path: filePath?.filePath, fileType: item.fileType ?? filePath?.type };
             }
           }),
         );
@@ -99,7 +100,7 @@ export default router.post(
       const base64 = await Promise.all(
         images.map(async (item) => {
           if (!item) return null;
-          const type = ["image", "video", "audio"].includes(item.sources) ? item.sources : "image";
+          const type = ["image", "video", "audio"].includes(item.fileType) ? item.fileType : "image";
           return { base64: await u.oss.getImageBase64(item.path), type };
         }),
       );

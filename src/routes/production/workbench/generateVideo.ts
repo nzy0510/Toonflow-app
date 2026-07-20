@@ -27,6 +27,7 @@ export default router.post(
       z.object({
         id: z.number(),
         sources: z.string(),
+        fileType: z.enum(["image", "video", "audio"]).optional(),
       }),
     ),
     prompt: z.string(),
@@ -63,7 +64,7 @@ export default router.post(
             .leftJoin("o_image", "o_assets.imageId", "o_image.id")
             .select("o_image.filePath", "o_image.type")
             .first();
-          return { path: filePath?.filePath, sources: filePath.type };
+          return { path: filePath?.filePath, fileType: item.fileType ?? filePath?.type };
         }
       }),
     );
@@ -71,7 +72,7 @@ export default router.post(
     const base64 = await Promise.all(
       images.map(async (item) => {
         if (!item) return null;
-        const type = ["image", "video", "audio"].includes(item.sources) ? item.sources : "image";
+        const type = ["image", "video", "audio"].includes(item.fileType) ? item.fileType : "image";
         return { base64: await u.oss.getImageBase64(item.path), type };
       }),
     );
