@@ -71,7 +71,8 @@ export default router.post(
     const base64 = await Promise.all(
       images.map(async (item) => {
         if (!item) return null;
-        return { base64: await u.oss.getImageBase64(item.path), type: item.sources == "audio" ? "audio" : "image" };
+        const type = ["image", "video", "audio"].includes(item.sources) ? item.sources : "image";
+        return { base64: await u.oss.getImageBase64(item.path), type };
       }),
     );
     //新增

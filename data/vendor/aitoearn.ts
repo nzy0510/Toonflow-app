@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - AiToEarn
- * @version 1.1
+ * @version 1.2
  */
 
 interface TextModel {
@@ -17,7 +17,8 @@ interface ImageModel {
   mode: ("text" | "singleImage" | "multiReference")[];
 }
 
-type VideoMode = "text" | "singleImage";
+type ReferenceType = "imageReference" | "videoReference" | "audioReference";
+type VideoMode = "text" | "singleImage" | `${ReferenceType}:${number}`[];
 
 interface VideoModel {
   name: string;
@@ -45,7 +46,7 @@ interface VideoConfig {
   resolution: string;
   aspectRatio: "16:9" | "9:16";
   prompt: string;
-  referenceList?: { type: "image"; sourceType: "base64"; base64: string }[];
+  referenceList?: { type: "image" | "video" | "audio"; sourceType: "base64"; base64: string }[];
   mode: VideoMode[];
 }
 
@@ -89,10 +90,10 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "aitoearn",
-  version: "1.1",
+  version: "1.2",
   author: "Toonflow",
   name: "AiToEarn",
-  description: "AiToEarn 图片与视频模型接入，支持 GPT Image 2 文生图和 Seedance 视频生成。",
+  description: "AiToEarn 图片与视频模型接入，支持 GPT Image 2 文生图及 Seedance 文本、单图和多模态参考视频生成。",
   icon: "",
   inputs: [
     {
@@ -125,7 +126,7 @@ const vendor: VendorConfig = {
       name: "Seedance 2 Beta（默认 1080p / 12s）",
       modelName: "seedance-2-beta-1080p",
       type: "video",
-      mode: ["text", "singleImage"],
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: false,
       durationResolutionMap: [{ duration: [12], resolution: ["1080p"] }],
     },
@@ -246,32 +247,53 @@ function assertVideoConfig(config: VideoConfig, model: VideoModel, capabilities:
   validate(capability.resolutions, config.resolution, "分辨率");
   validate(capability.aspectRatios, config.aspectRatio, "画面比例");
   validate(capability.durations, config.duration, "时长");
-  const hasImage = (config.referenceList || []).some((item) => item.type === "image" && item.base64);
-  const mode = hasImage ? "image2video" : "text2video";
+  const references = config.referenceList || [];
+  const imageCount = references.filter((item) => item.type === "image" && item.base64).length;
+  const videoCount = references.filter((item) => item.type === "video" && item.base64).length;
+  const audioCount = references.filter((item) => item.type === "audio" && item.base64).length;
+  const validateInputCount = (type: "images" | "videos" | "audios", count: number, label: string) => {
+    const maxCount = capability.inputConstraints?.[type]?.maxCount;
+    if (typeof maxCount === "number" && maxCount >= 0 && count > maxCount) {
+      throw new Error(`AiToEarn 模型 ${model.modelName} 最多支持 ${maxCount} 个${label}参考`);
+    }
+  };
+  validateInputCount("images", imageCount, "图片");
+  validateInputCount("videos", videoCount, "视频");
+  validateInputCount("audios", audioCount, "音频");
   if (Array.isArray(capability.pricing) && capability.pricing.length > 0) {
     const supported = capability.pricing.some(
       (item: any) =>
         item?.resolution === config.resolution &&
         item?.aspectRatio === config.aspectRatio &&
-        item?.duration === config.duration &&
-        (!item?.mode || item.mode === mode),
+        item?.duration === config.duration,
     );
     if (!supported) throw new Error(`AiToEarn 模型 ${model.modelName} 不支持该分辨率、比例、时长和模式组合`);
-  } else {
-    validate(capability.modes, mode, "生成模式");
   }
 }
 
-function getImageFileExtension(mimeType: string): string {
-  if (mimeType === "image/jpeg") return "jpg";
-  if (mimeType === "image/webp") return "webp";
-  return "png";
+function getReferenceFileExtension(mimeType: string, type: "image" | "video" | "audio"): string {
+  const extensions: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "video/webm": "webm",
+    "video/quicktime": "mov",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/ogg": "ogg",
+    "audio/aac": "aac",
+    "audio/flac": "flac",
+    "audio/mp4": "m4a",
+  };
+  return extensions[mimeType] || (type === "video" ? "mp4" : type === "audio" ? "mp3" : "png");
 }
 
-async function uploadReferenceImage(base64: string): Promise<string> {
-  const mimeType = base64.match(/^data:([^;]+);base64,/)?.[1] || "image/png";
+async function uploadReferenceAsset(base64: string, type: "image" | "video" | "audio"): Promise<string> {
+  const defaultMimeType = type === "video" ? "video/mp4" : type === "audio" ? "audio/mpeg" : "image/png";
+  const mimeType = base64.match(/^data:([^;]+);base64,/)?.[1] || defaultMimeType;
   const file = decodeBase64(base64);
-  const filename = `toonflow-reference-${Date.now()}.${getImageFileExtension(mimeType)}`;
+  const filename = `toonflow-${type}-reference-${Date.now()}.${getReferenceFileExtension(mimeType, type)}`;
   const signPayload = await requestJson(`${getAssetsBaseUrl()}/assets/uploadSign`, {
     method: "POST",
     headers: getHeaders(),
@@ -328,7 +350,9 @@ const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<str
   const capabilities = Array.isArray(modelPayload?.data) ? modelPayload.data : [];
   assertVideoConfig(config, model, capabilities);
 
-  const image = (config.referenceList || []).find((item) => item.type === "image" && item.base64);
+  const imageReferences = (config.referenceList || []).filter((item) => item.type === "image" && item.base64);
+  const videoReferences = (config.referenceList || []).filter((item) => item.type === "video" && item.base64);
+  const audioReferences = (config.referenceList || []).filter((item) => item.type === "audio" && item.base64);
   const body: Record<string, unknown> = {
     model: model.modelName,
     prompt: config.prompt || "",
@@ -336,7 +360,9 @@ const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<str
     ratio: config.aspectRatio,
     duration: config.duration,
   };
-  if (image) body.images = [await uploadReferenceImage(image.base64)];
+  if (imageReferences.length) body.images = await Promise.all(imageReferences.map((item) => uploadReferenceAsset(item.base64, "image")));
+  if (videoReferences.length) body.videos = await Promise.all(videoReferences.map((item) => uploadReferenceAsset(item.base64, "video")));
+  if (audioReferences.length) body.audios = await Promise.all(audioReferences.map((item) => uploadReferenceAsset(item.base64, "audio")));
 
   const submitPayload = await requestJson(`${getBaseUrl()}/video/generations`, {
     method: "POST",
@@ -375,7 +401,7 @@ const ttsRequest = (): never => {
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "1.1", notice: "" };
+  return { hasUpdate: false, latestVersion: "1.2", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {

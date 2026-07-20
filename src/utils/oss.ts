@@ -99,7 +99,14 @@ class OSS {
       ".tiff": "image/tiff",
       ".tif": "image/tiff",
       ".mp4": "video/mp4",
+      ".webm": "video/webm",
+      ".mov": "video/quicktime",
       ".mp3": "audio/mpeg",
+      ".wav": "audio/wav",
+      ".ogg": "audio/ogg",
+      ".aac": "audio/aac",
+      ".flac": "audio/flac",
+      ".m4a": "audio/mp4",
     };
 
     const mimeType = mimeTypes[ext];

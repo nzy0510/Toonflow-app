@@ -191,7 +191,7 @@ export default async (knex: Knex): Promise<void> => {
     u.vendor.writeCode("toonflow", vendorData["toonflow.ts"]);
   }
   const aitoearnVer = await u.vendor.getVendor("aitoearn").version;
-  if (Number(aitoearnVer) < 1.1) {
+  if (Number(aitoearnVer) < 1.2) {
     u.vendor.writeCode("aitoearn", vendorData["aitoearn.ts"]);
   }
   const volcengineAgentPlanVoiceVer = await u.vendor.getVendor("volcengineAgentPlanVoice").version;
