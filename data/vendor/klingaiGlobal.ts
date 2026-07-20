@@ -39,6 +39,7 @@ interface TTSModel {
 interface VideoConfig {
   duration: number;
   resolution: string;
+  aspectRatio: "16:9" | "9:16";
   prompt: string;
   referenceList?: { type: "image" | "video" | "audio"; sourceType: "base64"; base64: string }[];
   audio?: boolean;
@@ -194,7 +195,13 @@ const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<str
 
     return submitAndPoll(`/omni-video/${model.modelName}`, {
       contents,
-      settings: { resolution: config.resolution || "720p", duration: config.duration || 5, audio: config.audio ? "native" : "off", multi_shot: false },
+      settings: {
+        resolution: config.resolution || "720p",
+        duration: config.duration || 5,
+        audio: config.audio ? "native" : "off",
+        multi_shot: false,
+        ...(contents.some((item) => item.type === "first_frame") ? {} : { aspect_ratio: config.aspectRatio || "16:9" }),
+      },
     });
   }
 
@@ -215,7 +222,13 @@ const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<str
   if (!config.prompt) throw new Error("文生视频模式需要提供提示词");
   return submitAndPoll(`/text-to-video/${model.modelName}`, {
     prompt: config.prompt,
-    settings: { resolution: config.resolution || "720p", duration: config.duration || 5, audio: config.audio ? "native" : "off", multi_shot: false },
+    settings: {
+      resolution: config.resolution || "720p",
+      duration: config.duration || 5,
+      audio: config.audio ? "native" : "off",
+      multi_shot: false,
+      aspect_ratio: config.aspectRatio || "16:9",
+    },
   });
 };
 
