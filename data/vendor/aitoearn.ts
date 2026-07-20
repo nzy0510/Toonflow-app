@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - AiToEarn
- * @version 1.2
+ * @version 1.3
  */
 
 interface TextModel {
@@ -90,7 +90,7 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "aitoearn",
-  version: "1.2",
+  version: "1.3",
   author: "Toonflow",
   name: "AiToEarn",
   description: "AiToEarn 图片与视频模型接入，支持 GPT Image 2 文生图及 Seedance 文本、单图和多模态参考视频生成。",
@@ -123,12 +123,52 @@ const vendor: VendorConfig = {
       mode: ["text"],
     },
     {
-      name: "Seedance 2 Beta（默认 1080p / 12s）",
+      name: "Seedance 2 Beta 1080p",
       modelName: "seedance-2-beta-1080p",
       type: "video",
       mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: false,
-      durationResolutionMap: [{ duration: [12], resolution: ["1080p"] }],
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["1080p"] }],
+    },
+    {
+      name: "Seedance 2 Fast Beta",
+      modelName: "seedance-2-fast-beta",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
+    },
+    {
+      name: "Seedance 2 Beta",
+      modelName: "seedance-2-beta",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p"] }],
+    },
+    {
+      name: "豆包 Seedance 2.0",
+      modelName: "doubao-seedance-2-0-260128",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p", "1080p", "4k"] }],
+    },
+    {
+      name: "豆包 Seedance 2.0 Fast",
+      modelName: "doubao-seedance-2-0-fast-260128",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
+    },
+    {
+      name: "豆包 Seedance 2.0 Mini",
+      modelName: "doubao-seedance-2-0-mini-260615",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p"] }],
     },
   ],
 };
