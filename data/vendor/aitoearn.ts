@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - AiToEarn
- * @version 1.3
+ * @version 1.4
  */
 
 interface TextModel {
@@ -90,7 +90,7 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "aitoearn",
-  version: "1.3",
+  version: "1.4",
   author: "Toonflow",
   name: "AiToEarn",
   description: "AiToEarn 图片与视频模型接入，支持 GPT Image 2 文生图及 Seedance 文本、单图和多模态参考视频生成。",
@@ -303,11 +303,11 @@ function assertVideoConfig(config: VideoConfig, model: VideoModel, capabilities:
   if (Array.isArray(capability.pricing) && capability.pricing.length > 0) {
     const supported = capability.pricing.some(
       (item: any) =>
-        item?.resolution === config.resolution &&
-        item?.aspectRatio === config.aspectRatio &&
-        item?.duration === config.duration,
+        (item?.resolution == null || item.resolution === config.resolution) &&
+        (item?.aspectRatio == null || item.aspectRatio === config.aspectRatio) &&
+        (item?.duration == null || item.duration === config.duration),
     );
-    if (!supported) throw new Error(`AiToEarn 模型 ${model.modelName} 不支持该分辨率、比例、时长和模式组合`);
+    if (!supported) throw new Error(`AiToEarn 模型 ${model.modelName} 不支持该分辨率、比例和时长组合`);
   }
 }
 
