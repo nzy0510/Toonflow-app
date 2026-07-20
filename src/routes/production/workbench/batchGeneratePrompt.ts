@@ -6,7 +6,7 @@ import { success, error } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
 import fs from "fs/promises";
 import path from "path";
-import { getTrackStoryboards, isSeedance2Model } from "@/lib/videoPromptContext";
+import { getTrackStoryboards, getVideoPromptOutputConstraint, isSeedance2Model } from "@/lib/videoPromptContext";
 const router = express.Router();
 
 export default router.post(
@@ -88,6 +88,9 @@ export default router.post(
         }
       }
 
+      const outputConstraint = getVideoPromptOutputConstraint(model);
+      if (outputConstraint) videoPromptGeneration = `${videoPromptGeneration ?? ""}\n\n${outputConstraint}`;
+
       const artStyle = projectData?.artStyle || "无";
       const visualManual = u.getArtPrompt(artStyle, "art_skills", "art_storyboard_video");
       await u
@@ -148,6 +151,8 @@ export default router.post(
   duration='${i.duration}'
 ></storyboardItem>`,
           )},
+          **强制输出要求**：
+          ${outputConstraint || "遵循所选模型提示词模板的输出语言和格式。"}
           `;
 
             const { text } = await u.Ai.Text("universalAi").invoke({

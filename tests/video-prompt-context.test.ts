@@ -1,13 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Knex } from "knex";
-import { getTrackStoryboards, isSeedance2Model } from "../src/lib/videoPromptContext";
+import { getTrackStoryboards, getVideoPromptOutputConstraint, isSeedance2Model } from "../src/lib/videoPromptContext";
 
 test("recognizes AiToEarn and Volcengine Seedance 2 model names", () => {
   assert.equal(isSeedance2Model("seedance-2-fast-beta"), true);
   assert.equal(isSeedance2Model("seedance-2-beta-1080p"), true);
   assert.equal(isSeedance2Model("doubao-seedance-2-0-fast-260128"), true);
   assert.equal(isSeedance2Model("seedance-1-0"), false);
+});
+
+test("forces every Seedance 2 variant to return the Chinese three-part format", () => {
+  const constraint = getVideoPromptOutputConstraint("aitoearn:seedance-2-fast-beta");
+
+  assert.match(constraint, /简体中文/);
+  assert.match(constraint, /主体定义.*镜头分镜.*风格约束/);
+  assert.match(constraint, /不得输出.*\[References\].*\[Instruction\]/);
+  assert.equal(getVideoPromptOutputConstraint("seedance-1-0"), "");
 });
 
 test("loads canonical storyboard text by track id without client media ids", async () => {
