@@ -314,6 +314,41 @@ test("uploads and sends a Seedance 2.0 first frame", async () => {
   assert.equal(submit.body.generate_audio, false);
 });
 
+test("routes Seedance 2.0 Fast and Mini through the multimodal task endpoint", async () => {
+  const variants = [
+    { modelName: "sdols-2.0-fast", resolutions: ["480p", "720p"] },
+    { modelName: "doubao-seedance-2.0-mini", resolutions: ["480p", "720p"] },
+  ];
+
+  for (const variant of variants) {
+    const { exports, httpCalls } = loadVendor();
+    exports.vendor.inputValues.apiKey = "test-key";
+    const model = exports.vendor.models.find((item) => item.modelName === variant.modelName);
+    assert.ok(model, `${variant.modelName} should be configured`);
+    assert.equal(
+      JSON.stringify(model.mode),
+      JSON.stringify(["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
+    );
+    assert.deepEqual(JSON.parse(JSON.stringify(model.durationResolutionMap[0].resolution)), variant.resolutions);
+
+    await exports.videoRequest(
+      {
+        duration: 4,
+        resolution: "480p",
+        aspectRatio: "16:9",
+        prompt: "一只小猫在草地上奔跑",
+        referenceList: [],
+        audio: true,
+        mode: "text",
+      },
+      model,
+    );
+
+    const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/contents/generations/tasks"));
+    assert.equal(submit.body.model, variant.modelName);
+  }
+});
+
 test("requires a first-frame image for Grok 1.5 video", async () => {
   const { exports, httpCalls } = loadVendor();
   exports.vendor.inputValues.apiKey = "test-key";

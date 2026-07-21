@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.4
+ * @version 2.5
  */
 
 // ============================================================
@@ -123,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.4",
+  version: "2.5",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s、Grok Video 3 文生/单图/多图参考与 Seedance 2.0 多模态生视频。模型权限取决于账号地区和令牌分组。",
+    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s、Grok Video 3 文生/单图/多图参考与 Seedance 2.0 / Fast / Mini 多模态生视频。模型权限取决于账号地区和令牌分组。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -167,6 +167,22 @@ const vendor: VendorConfig = {
       mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: "optional",
       durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p"] }],
+    },
+    {
+      name: "Seedance 2.0 Fast",
+      modelName: "sdols-2.0-fast",
+      type: "video",
+      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: "optional",
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
+    },
+    {
+      name: "Seedance 2.0 Mini",
+      modelName: "doubao-seedance-2.0-mini",
+      type: "video",
+      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: "optional",
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
     },
   ],
 };
@@ -373,7 +389,9 @@ const grokVideo3Request = async (config: VideoConfig, model: VideoModel): Promis
 };
 
 const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
-  if (model.modelName === "sdols-2.0") return await seedanceVideoRequest(config, model);
+  if (["sdols-2.0", "sdols-2.0-fast", "doubao-seedance-2.0-mini"].includes(model.modelName)) {
+    return await seedanceVideoRequest(config, model);
+  }
   if (model.modelName === "grok-video-3") return await grokVideo3Request(config, model);
   if (model.modelName !== "grok-1.5-video-15s") throw new Error(`暂不支持视频模型 ${model.modelName}`);
   if (config.duration !== 15) throw new Error("Grok 1.5 Video 仅支持15秒时长");
@@ -446,7 +464,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.4", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.5", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {
