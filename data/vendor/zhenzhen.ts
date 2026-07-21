@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.3
+ * @version 2.4
  */
 
 // ============================================================
@@ -123,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.3",
+  version: "2.4",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s 与 Seedance 2.0 文生、首帧及多参考生视频。模型权限取决于账号地区和令牌分组。",
+    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s、Grok Video 3 文生/单图/多图参考与 Seedance 2.0 多模态生视频。模型权限取决于账号地区和令牌分组。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -151,6 +151,14 @@ const vendor: VendorConfig = {
       mode: ["singleImage"],
       audio: false,
       durationResolutionMap: [{ duration: [15], resolution: ["720p"] }],
+    },
+    {
+      name: "Grok Video 3（需开通）",
+      modelName: "grok-video-3",
+      type: "video",
+      mode: ["text", "singleImage", ["imageReference:7"]],
+      audio: false,
+      durationResolutionMap: [{ duration: [6, 10], resolution: ["720p", "1080p"] }],
     },
     {
       name: "Seedance 2.0",
@@ -308,8 +316,61 @@ const seedanceVideoRequest = async (config: VideoConfig, model: VideoModel): Pro
   return await urlToBase64(result.data);
 };
 
+const grokVideo3Request = async (config: VideoConfig, model: VideoModel): Promise<string> => {
+  const apiKey = getApiKey();
+  const taskUrl = `${getApiRoot()}/v2/videos/generations`;
+  const images = (config.referenceList ?? [])
+    .filter((item) => item.type === "image")
+    .slice(0, 7)
+    .map((item) => item.base64);
+  const body: Record<string, unknown> = {
+    model: model.modelName,
+    prompt: config.prompt,
+    ratio: config.aspectRatio,
+    resolution: config.resolution.replace(/p$/i, "P"),
+    duration: config.duration,
+  };
+  if (images.length) body.images = images;
+
+  const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  logger(`[Grok Video 3] 提交任务，时长: ${config.duration}s，分辨率: ${config.resolution}`);
+  let createResponse: any;
+  try {
+    createResponse = await axios.post(taskUrl, body, { headers });
+  } catch (error) {
+    throw new Error(`Grok Video 3 任务创建失败：${getErrorMessage(error)}`);
+  }
+  const taskId = createResponse.data?.task_id;
+  if (!taskId) throw new Error("Grok Video 3 任务创建失败：未返回任务ID");
+
+  const result = await pollTask(
+    async (): Promise<PollResult> => {
+      const response = await axios.get(`${taskUrl}/${encodeURIComponent(taskId)}`, { headers });
+      const task = response.data;
+      logger(`[Grok Video 3] 任务状态: ${task.status}`);
+      if (task.status === "SUCCESS") {
+        const videoUrl = task.data?.output || task.data?.outputs?.[0];
+        return videoUrl
+          ? { completed: true, data: videoUrl }
+          : { completed: true, error: "Grok Video 3 任务已完成但未返回视频地址" };
+      }
+      if (task.status === "FAILURE") {
+        return { completed: true, error: task.fail_reason || "Grok Video 3 生成失败" };
+      }
+      return { completed: false };
+    },
+    5000,
+    1800000,
+  );
+
+  if (result.error) throw new Error(result.error);
+  if (!result.data) throw new Error("Grok Video 3 生成超时");
+  return await urlToBase64(result.data);
+};
+
 const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
   if (model.modelName === "sdols-2.0") return await seedanceVideoRequest(config, model);
+  if (model.modelName === "grok-video-3") return await grokVideo3Request(config, model);
   if (model.modelName !== "grok-1.5-video-15s") throw new Error(`暂不支持视频模型 ${model.modelName}`);
   if (config.duration !== 15) throw new Error("Grok 1.5 Video 仅支持15秒时长");
 
@@ -381,7 +442,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.3", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.4", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {

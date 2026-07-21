@@ -199,7 +199,7 @@ export default async (knex: Knex): Promise<void> => {
     u.vendor.writeCode("volcengineAgentPlanVoice", vendorData["volcengineAgentPlanVoice.ts"]);
   }
   const zhenzhenVer = await u.vendor.getVendor("zhenzhen").version;
-  if (Number(zhenzhenVer) < 2.3) {
+  if (Number(zhenzhenVer) < 2.4) {
     u.vendor.writeCode("zhenzhen", vendorData["zhenzhen.ts"]);
   }
 };

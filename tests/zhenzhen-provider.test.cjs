@@ -40,11 +40,21 @@ function loadVendor(options = {}) {
           uploadCount += 1;
           return { data: { url: `https://cdn.mock/reference-${uploadCount}` } };
         }
+        if (url.includes("/v2/videos/generations")) return { data: { task_id: "grok-v3-task-1" } };
         if (url.includes("/seedance/")) return { data: { id: "seedance-task-1" } };
         return { data: { id: "video-task-1" } };
       },
       get: async (url, options) => {
         httpCalls.push({ method: "GET", url, options });
+        if (url.includes("/v2/videos/generations")) {
+          pollCount += 1;
+          return {
+            data:
+              pollCount === 1
+                ? { status: "IN_PROGRESS" }
+                : { status: "SUCCESS", data: { output: "https://mock.example/grok-v3.mp4" } },
+          };
+        }
         if (url.includes("/seedance/")) {
           pollCount += 1;
           return {
@@ -147,6 +157,74 @@ test("creates and polls a vertical Grok 1.5 15-second video", async () => {
   assert.equal(polls.length, 2);
   assert.equal(polls[0].url, "https://ai.t8star.org/v1/videos/video-task-1");
   assert.equal(polls[0].options.headers.Authorization, "Bearer test-key");
+});
+
+test("creates and polls a Grok Video 3 multi-image task", async () => {
+  const { exports, httpCalls, urlConversions } = loadVendor();
+  exports.vendor.inputValues.apiKey = "test-key";
+  const model = exports.vendor.models.find((item) => item.modelName === "grok-video-3");
+
+  assert.ok(model, "Grok Video 3 should be configured");
+  assert.equal(JSON.stringify(model.mode), JSON.stringify(["text", "singleImage", ["imageReference:7"]]));
+  assert.equal(
+    JSON.stringify(model.durationResolutionMap),
+    JSON.stringify([{ duration: [6, 10], resolution: ["720p", "1080p"] }]),
+  );
+
+  const video = await exports.videoRequest(
+    {
+      duration: 10,
+      resolution: "1080p",
+      aspectRatio: "9:16",
+      prompt: "@img1 和 @img2 一起走进镜头",
+      referenceList: [
+        { type: "image", sourceType: "base64", base64: "data:image/png;base64,aW1hZ2Ux" },
+        { type: "image", sourceType: "base64", base64: "data:image/jpeg;base64,aW1hZ2Uy" },
+      ],
+      mode: ["imageReference:7"],
+    },
+    model,
+  );
+
+  assert.equal(video, "data:video/mp4;base64,dmlkZW8=");
+  assert.deepEqual(urlConversions, ["https://mock.example/grok-v3.mp4"]);
+  const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/v2/videos/generations"));
+  assert.equal(submit.url, "https://ai.t8star.org/v2/videos/generations");
+  assert.equal(submit.options.headers.Authorization, "Bearer test-key");
+  assert.deepEqual(JSON.parse(JSON.stringify(submit.body)), {
+    model: "grok-video-3",
+    prompt: "@img1 和 @img2 一起走进镜头",
+    ratio: "9:16",
+    resolution: "1080P",
+    duration: 10,
+    images: ["data:image/png;base64,aW1hZ2Ux", "data:image/jpeg;base64,aW1hZ2Uy"],
+  });
+
+  const polls = httpCalls.filter((call) => call.method === "GET");
+  assert.equal(polls.length, 2);
+  assert.equal(polls[0].url, "https://ai.t8star.org/v2/videos/generations/grok-v3-task-1");
+});
+
+test("creates a text-only Grok Video 3 task without images", async () => {
+  const { exports, httpCalls } = loadVendor();
+  exports.vendor.inputValues.apiKey = "test-key";
+  const model = exports.vendor.models.find((item) => item.modelName === "grok-video-3");
+
+  await exports.videoRequest(
+    {
+      duration: 6,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      prompt: "一只猫在夕阳下冲浪",
+      referenceList: [],
+      mode: "text",
+    },
+    model,
+  );
+
+  const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/v2/videos/generations"));
+  assert.equal(Object.hasOwn(submit.body, "images"), false);
+  assert.equal(submit.body.prompt, "一只猫在夕阳下冲浪");
 });
 
 test("uploads references and polls a Seedance 2.0 multimodal task", async () => {
