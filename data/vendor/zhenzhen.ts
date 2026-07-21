@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.5
+ * @version 2.6
  */
 
 // ============================================================
@@ -123,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.5",
+  version: "2.6",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s、Grok Video 3 文生/单图/多图参考与 Seedance 2.0 / Fast / Mini 多模态生视频。模型权限取决于账号地区和令牌分组。",
+    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s、Grok Video 3 文生/单图/多图参考与 Seedance 2.0 / Fast / Mini 文生、首帧、首尾帧及多参考生视频。模型权限取决于账号地区和令牌分组。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -164,15 +164,15 @@ const vendor: VendorConfig = {
       name: "Seedance 2.0",
       modelName: "sdols-2.0",
       type: "video",
-      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      mode: ["text", "singleImage", "startEndRequired", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: "optional",
-      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p"] }],
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p", "1080p"] }],
     },
     {
       name: "Seedance 2.0 Fast",
       modelName: "sdols-2.0-fast",
       type: "video",
-      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      mode: ["text", "singleImage", "startEndRequired", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: "optional",
       durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
     },
@@ -180,7 +180,7 @@ const vendor: VendorConfig = {
       name: "Seedance 2.0 Mini",
       modelName: "doubao-seedance-2.0-mini",
       type: "video",
-      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      mode: ["text", "singleImage", "startEndRequired", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: "optional",
       durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
     },
@@ -258,10 +258,13 @@ const seedanceVideoRequest = async (config: VideoConfig, model: VideoModel): Pro
   const content: any[] = config.prompt ? [{ type: "text", text: config.prompt }] : [];
 
   if (typeof config.mode === "string" && config.mode !== "text") {
-    const firstImage = config.referenceList?.find((item) => item.type === "image");
-    if (firstImage) {
-      const url = await uploadSeedanceReference(firstImage, 1, apiKey);
-      content.push({ type: "image_url", image_url: { url }, role: "first_frame" });
+    const frameLimit = config.mode === "singleImage" ? 1 : 2;
+    const frames = (config.referenceList ?? []).filter((item) => item.type === "image").slice(0, frameLimit);
+    if (config.mode === "singleImage" && frames.length < 1) throw new Error("首帧生视频需要一张图片");
+    if (config.mode === "startEndRequired" && frames.length < 2) throw new Error("首尾帧生视频需要两张图片");
+    for (let index = 0; index < frames.length; index += 1) {
+      const url = await uploadSeedanceReference(frames[index], index + 1, apiKey);
+      content.push({ type: "image_url", image_url: { url }, role: index === 0 ? "first_frame" : "last_frame" });
     }
   } else if (Array.isArray(config.mode)) {
     const limits = { image: 9, video: 3, audio: 3 };
@@ -464,7 +467,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.5", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.6", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {

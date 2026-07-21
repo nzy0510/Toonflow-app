@@ -236,8 +236,9 @@ test("uploads references and polls a Seedance 2.0 multimodal task", async () => 
   assert.equal(model.audio, "optional");
   assert.equal(
     JSON.stringify(model.mode),
-    JSON.stringify(["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
+    JSON.stringify(["text", "singleImage", "startEndRequired", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
   );
+  assert.deepEqual(JSON.parse(JSON.stringify(model.durationResolutionMap[0].resolution)), ["480p", "720p", "1080p"]);
 
   const video = await exports.videoRequest(
     {
@@ -299,7 +300,7 @@ test("uploads and sends a Seedance 2.0 first frame", async () => {
       prompt: "从首帧画面开始，人物缓慢转身",
       referenceList: [{ type: "image", sourceType: "base64", base64: "data:image/jpeg;base64,aW1hZ2U=" }],
       audio: false,
-      mode: "startFrameOptional",
+      mode: "singleImage",
     },
     model,
   );
@@ -312,6 +313,38 @@ test("uploads and sends a Seedance 2.0 first frame", async () => {
     { type: "image_url", image_url: { url: "https://cdn.mock/reference-1" }, role: "first_frame" },
   ]);
   assert.equal(submit.body.generate_audio, false);
+});
+
+test("uploads and sends Seedance 2.0 first and last frames", async () => {
+  const { exports, httpCalls } = loadVendor();
+  exports.vendor.inputValues.apiKey = "test-key";
+  const model = exports.vendor.models.find((item) => item.modelName === "sdols-2.0");
+
+  await exports.videoRequest(
+    {
+      duration: 6,
+      resolution: "1080p",
+      aspectRatio: "16:9",
+      prompt: "从首帧平滑过渡到尾帧",
+      referenceList: [
+        { type: "image", sourceType: "base64", base64: "data:image/png;base64,ZnJvbQ==" },
+        { type: "image", sourceType: "base64", base64: "data:image/jpeg;base64,dG8=" },
+      ],
+      audio: true,
+      mode: "startEndRequired",
+    },
+    model,
+  );
+
+  const uploads = httpCalls.filter((call) => call.method === "POST" && call.url.endsWith("/files"));
+  assert.equal(uploads.length, 2);
+  const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/contents/generations/tasks"));
+  assert.deepEqual(JSON.parse(JSON.stringify(submit.body.content)), [
+    { type: "text", text: "从首帧平滑过渡到尾帧" },
+    { type: "image_url", image_url: { url: "https://cdn.mock/reference-1" }, role: "first_frame" },
+    { type: "image_url", image_url: { url: "https://cdn.mock/reference-2" }, role: "last_frame" },
+  ]);
+  assert.equal(submit.body.resolution, "1080p");
 });
 
 test("routes Seedance 2.0 Fast and Mini through the multimodal task endpoint", async () => {
@@ -327,7 +360,7 @@ test("routes Seedance 2.0 Fast and Mini through the multimodal task endpoint", a
     assert.ok(model, `${variant.modelName} should be configured`);
     assert.equal(
       JSON.stringify(model.mode),
-      JSON.stringify(["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
+      JSON.stringify(["text", "singleImage", "startEndRequired", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
     );
     assert.deepEqual(JSON.parse(JSON.stringify(model.durationResolutionMap[0].resolution)), variant.resolutions);
 
