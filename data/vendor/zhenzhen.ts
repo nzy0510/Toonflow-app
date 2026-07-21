@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.6
+ * @version 2.7
  */
 
 // ============================================================
@@ -123,7 +123,7 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.6",
+  version: "2.7",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
@@ -314,7 +314,22 @@ const seedanceVideoRequest = async (config: VideoConfig, model: VideoModel): Pro
 
   const result = await pollTask(
     async (): Promise<PollResult> => {
-      const response = await axios.get(`${taskUrl}/${encodeURIComponent(taskId)}`, { headers });
+      let response: any;
+      try {
+        response = await axios.get(`${taskUrl}/${encodeURIComponent(taskId)}`, { headers });
+      } catch (error: any) {
+        const message = getErrorMessage(error);
+        const transientCodes = ["ECONNRESET", "ETIMEDOUT", "ECONNABORTED", "EAI_AGAIN"];
+        const isTransientNetworkError =
+          !error?.response &&
+          (transientCodes.includes(error?.code) ||
+            message.includes("Client network socket disconnected before secure TLS connection was established"));
+        if (!isTransientNetworkError) {
+          return { completed: true, error: `Seedance视频任务查询失败：${message}` };
+        }
+        logger(`[Seedance视频] 查询任务状态时网络异常，将继续轮询：${message}`);
+        return { completed: false };
+      }
       const task = response.data;
       logger(`[Seedance视频] 任务状态: ${task.status}`);
       if (task.status === "succeeded") {
@@ -467,7 +482,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.6", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.7", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {
