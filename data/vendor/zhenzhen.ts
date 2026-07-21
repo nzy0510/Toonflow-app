@@ -249,10 +249,14 @@ const seedanceVideoRequest = async (config: VideoConfig, model: VideoModel): Pro
     }
   } else if (Array.isArray(config.mode)) {
     const limits = { image: 9, video: 3, audio: 3 };
+    const references = config.referenceList ?? [];
+    if (references.some((item) => item.type === "audio") && !references.some((item) => item.type === "image" || item.type === "video")) {
+      throw new Error("音频参考需要至少搭配一张图片或一个视频");
+    }
     let uploadIndex = 0;
     for (const type of ["image", "video", "audio"] as const) {
-      const references = (config.referenceList ?? []).filter((item) => item.type === type).slice(0, limits[type]);
-      for (const reference of references) {
+      const typedReferences = references.filter((item) => item.type === type).slice(0, limits[type]);
+      for (const reference of typedReferences) {
         const url = await uploadSeedanceReference(reference, ++uploadIndex, apiKey);
         if (reference.type === "image") {
           content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
