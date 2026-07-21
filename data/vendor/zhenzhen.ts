@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.0
+ * @version 2.1
  */
 
 // ============================================================
@@ -90,11 +90,23 @@ interface TTSConfig {
   referenceList?: Extract<ReferenceList, { type: "audio" }>[];
 }
 
+interface PollResult {
+  completed: boolean;
+  data?: string;
+  error?: string;
+}
+
 // ============================================================
 // 全局声明
 // ============================================================
 
+declare const axios: any;
 declare const createOpenAI: any;
+declare const decodeBase64: (value: string) => any;
+declare const FormData: any;
+declare const logger: (message: string) => void;
+declare const pollTask: (fn: () => Promise<PollResult>, interval?: number, timeout?: number) => Promise<PollResult>;
+declare const urlToBase64: (url: string) => Promise<string>;
 declare const exports: {
   vendor: VendorConfig;
   textRequest: (model: TextModel, think: boolean, thinkLevel: 0 | 1 | 2 | 3) => any;
@@ -111,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.0",
+  version: "2.1",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容文本接口。模型权限取决于账号地区和令牌分组；请按控制台显示的模型 ID 在本供应商中手动添加模型。预置的 gpt-4o 仅作为空模板初始项。",
+    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s 单图生视频。模型权限取决于账号地区和令牌分组；其他文本模型请按控制台显示的模型 ID 手动添加。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -130,7 +142,35 @@ const vendor: VendorConfig = {
     apiKey: "",
     baseUrl: "https://ai.t8star.org/v1",
   },
-  models: [{ name: "GPT-4o", modelName: "gpt-4o", type: "text", think: false }],
+  models: [
+    { name: "GPT-4o", modelName: "gpt-4o", type: "text", think: false },
+    {
+      name: "Grok 1.5 Video 15s",
+      modelName: "grok-1.5-video-15s",
+      type: "video",
+      mode: ["singleImage"],
+      audio: false,
+      durationResolutionMap: [{ duration: [15], resolution: ["720p"] }],
+    },
+  ],
+};
+
+// ============================================================
+// 辅助工具
+// ============================================================
+
+const getApiKey = (): string => {
+  if (!vendor.inputValues.apiKey) throw new Error("缺少API Key");
+  return vendor.inputValues.apiKey.replace(/^Bearer\s+/i, "");
+};
+
+const getBaseUrl = (): string => vendor.inputValues.baseUrl.replace(/\/+$/, "");
+
+const getErrorMessage = (error: any): string => {
+  const responseData = error?.response?.data;
+  if (typeof responseData === "string") return responseData;
+  if (typeof responseData?.error === "string") return responseData.error;
+  return responseData?.error?.message || responseData?.message || error?.message || String(error);
 };
 
 // ============================================================
@@ -138,9 +178,7 @@ const vendor: VendorConfig = {
 // ============================================================
 
 const textRequest = (model: TextModel, think: boolean, thinkLevel: 0 | 1 | 2 | 3) => {
-  if (!vendor.inputValues.apiKey) throw new Error("缺少API Key");
-  const apiKey = vendor.inputValues.apiKey.replace(/^Bearer\s+/i, "");
-  return createOpenAI({ baseURL: vendor.inputValues.baseUrl, apiKey }).chat(model.modelName);
+  return createOpenAI({ baseURL: vendor.inputValues.baseUrl, apiKey: getApiKey() }).chat(model.modelName);
 };
 
 const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<string> => {
@@ -148,7 +186,70 @@ const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<str
 };
 
 const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
-  return "";
+  if (model.modelName !== "grok-1.5-video-15s") throw new Error(`暂不支持视频模型 ${model.modelName}`);
+  if (config.duration !== 15) throw new Error("Grok 1.5 Video 仅支持15秒时长");
+
+  const reference = config.referenceList?.find((item) => item.type === "image");
+  if (!reference) throw new Error("Grok 1.5 Video 需要一张首帧参考图");
+
+  const apiKey = getApiKey();
+  const baseUrl = getBaseUrl();
+  const mimeType = reference.base64.match(/^data:([^;]+);base64,/)?.[1] || "image/png";
+  const extension = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/webp" ? "webp" : "png";
+  const formData = new FormData();
+  formData.append("model", model.modelName);
+  formData.append("prompt", config.prompt);
+  formData.append("size", config.aspectRatio === "9:16" ? "720x1280" : "1280x720");
+  formData.append("input_reference", decodeBase64(reference.base64), {
+    filename: `toonflow-grok-reference.${extension}`,
+    contentType: mimeType,
+  });
+
+  logger(`[Grok视频] 提交任务，模型: ${model.modelName}，尺寸: ${config.aspectRatio}`);
+  let createResponse: any;
+  try {
+    createResponse = await axios.post(`${baseUrl}/videos`, formData, {
+      headers: {
+        ...formData.getHeaders(),
+        Authorization: `Bearer ${apiKey}`,
+      },
+    });
+  } catch (error) {
+    throw new Error(`Grok视频任务创建失败：${getErrorMessage(error)}`);
+  }
+  const taskId = createResponse.data?.id;
+  if (!taskId) throw new Error("Grok视频任务创建失败：未返回任务ID");
+  logger(`[Grok视频] 任务已创建，ID: ${taskId}`);
+
+  const result = await pollTask(
+    async (): Promise<PollResult> => {
+      let response: any;
+      try {
+        response = await axios.get(`${baseUrl}/videos/${encodeURIComponent(taskId)}`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+      } catch (error) {
+        return { completed: true, error: `Grok视频任务查询失败：${getErrorMessage(error)}` };
+      }
+      const task = response.data;
+      logger(`[Grok视频] 任务状态: ${task.status}`);
+      if (task.status === "completed") {
+        if (!task.video_url) return { completed: true, error: "Grok视频任务已完成但未返回视频地址" };
+        return { completed: true, data: task.video_url };
+      }
+      if (task.status === "failed") {
+        const message = typeof task.error === "string" ? task.error : task.error?.message;
+        return { completed: true, error: message || "Grok视频生成失败" };
+      }
+      return { completed: false };
+    },
+    5000,
+    1800000,
+  );
+
+  if (result.error) throw new Error(result.error);
+  if (!result.data) throw new Error("Grok视频生成超时");
+  return await urlToBase64(result.data);
 };
 
 const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> => {
@@ -156,7 +257,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.0", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.1", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {
