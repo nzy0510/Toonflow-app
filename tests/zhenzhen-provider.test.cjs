@@ -108,7 +108,12 @@ test("configures Zhenzhen as an OpenAI-compatible text provider", () => {
   exports.vendor.inputValues.apiKey = "Bearer test-key";
   const model = exports.vendor.models[0];
   assert.deepEqual(exports.textRequest(model), { modelName: model.modelName });
-  assert.equal(calls.length, 1);
+  const claude = exports.vendor.models.find((item) => item.modelName === "claude-opus-4-6");
+  assert.ok(claude, "Claude Opus 4.6 should be configured");
+  assert.equal(claude.think, true);
+  assert.deepEqual(exports.textRequest(claude, false), { modelName: "claude-opus-4-6" });
+  assert.deepEqual(exports.textRequest(claude, true), { modelName: "claude-opus-4-6-thinking" });
+  assert.equal(calls.length, 3);
   assert.equal(calls[0].baseURL, "https://ai.t8star.org/v1");
   assert.equal(calls[0].apiKey, "test-key");
 });
