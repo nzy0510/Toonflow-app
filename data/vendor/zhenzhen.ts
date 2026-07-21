@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.8
+ * @version 2.9
  */
 
 // ============================================================
@@ -123,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.8",
+  version: "2.9",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容接口，已适配 Claude Opus 4.6、Grok 1.5 Video 15s、Grok Video 3 与 Seedance 2.0 / Fast / Mini 多种生视频模式。模型权限取决于账号地区和令牌分组。",
+    "OpenAI 兼容接口，已适配 Claude Opus / Sonnet 4.6、Grok 1.5 Video 15s、Grok Video 3 与 Seedance 2.0 / Fast / Mini 多种生视频模式。模型权限取决于账号地区和令牌分组。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -145,6 +145,7 @@ const vendor: VendorConfig = {
   models: [
     { name: "GPT-4o", modelName: "gpt-4o", type: "text", think: false },
     { name: "Claude Opus 4.6", modelName: "claude-opus-4-6", type: "text", think: true },
+    { name: "Claude Sonnet 4.6", modelName: "claude-sonnet-4-6", type: "text", think: true },
     {
       name: "Grok 1.5 Video 15s",
       modelName: "grok-1.5-video-15s",
@@ -213,7 +214,8 @@ const getErrorMessage = (error: any): string => {
 // ============================================================
 
 const textRequest = (model: TextModel, think: boolean, thinkLevel: 0 | 1 | 2 | 3) => {
-  const requestModel = model.modelName === "claude-opus-4-6" && think ? "claude-opus-4-6-thinking" : model.modelName;
+  const supportsThinkingVariant = ["claude-opus-4-6", "claude-sonnet-4-6"].includes(model.modelName);
+  const requestModel = supportsThinkingVariant && think ? `${model.modelName}-thinking` : model.modelName;
   return createOpenAI({ baseURL: vendor.inputValues.baseUrl, apiKey: getApiKey() }).chat(requestModel);
 };
 
@@ -484,7 +486,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.8", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.9", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {

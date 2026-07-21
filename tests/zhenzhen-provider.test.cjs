@@ -113,7 +113,12 @@ test("configures Zhenzhen as an OpenAI-compatible text provider", () => {
   assert.equal(claude.think, true);
   assert.deepEqual(exports.textRequest(claude, false), { modelName: "claude-opus-4-6" });
   assert.deepEqual(exports.textRequest(claude, true), { modelName: "claude-opus-4-6-thinking" });
-  assert.equal(calls.length, 3);
+  const sonnet = exports.vendor.models.find((item) => item.modelName === "claude-sonnet-4-6");
+  assert.ok(sonnet, "Claude Sonnet 4.6 should be configured");
+  assert.equal(sonnet.think, true);
+  assert.deepEqual(exports.textRequest(sonnet, false), { modelName: "claude-sonnet-4-6" });
+  assert.deepEqual(exports.textRequest(sonnet, true), { modelName: "claude-sonnet-4-6-thinking" });
+  assert.equal(calls.length, 5);
   assert.equal(calls[0].baseURL, "https://ai.t8star.org/v1");
   assert.equal(calls[0].apiKey, "test-key");
 });
