@@ -11,6 +11,7 @@ function loadVendor(options = {}) {
   const httpCalls = [];
   const urlConversions = [];
   let pollCount = 0;
+  let uploadCount = 0;
   const pollResponses = options.pollResponses || [
     { status: "in_progress" },
     { status: "completed", video_url: "https://mock.example/video.mp4" },
@@ -35,10 +36,27 @@ function loadVendor(options = {}) {
       post: async (url, body, requestOptions) => {
         httpCalls.push({ method: "POST", url, body, options: requestOptions });
         if (options.postError) throw options.postError;
+        if (url.endsWith("/files")) {
+          uploadCount += 1;
+          return { data: { url: `https://cdn.mock/reference-${uploadCount}` } };
+        }
+        if (url.includes("/seedance/")) return { data: { id: "seedance-task-1" } };
         return { data: { id: "video-task-1" } };
       },
       get: async (url, options) => {
         httpCalls.push({ method: "GET", url, options });
+        if (url.includes("/seedance/")) {
+          pollCount += 1;
+          return {
+            data:
+              pollCount === 1
+                ? { status: "running" }
+                : {
+                    status: "succeeded",
+                    content: [{ type: "video_url", video_url: { url: "https://mock.example/seedance.mp4" } }],
+                  },
+          };
+        }
         const response = pollResponses[Math.min(pollCount, pollResponses.length - 1)];
         pollCount += 1;
         return { data: response };
@@ -129,6 +147,93 @@ test("creates and polls a vertical Grok 1.5 15-second video", async () => {
   assert.equal(polls.length, 2);
   assert.equal(polls[0].url, "https://ai.t8star.org/v1/videos/video-task-1");
   assert.equal(polls[0].options.headers.Authorization, "Bearer test-key");
+});
+
+test("uploads references and polls a Seedance 2.0 multimodal task", async () => {
+  const { exports, httpCalls, urlConversions } = loadVendor();
+  exports.vendor.inputValues.apiKey = "test-key";
+  const model = exports.vendor.models.find((item) => item.modelName === "sdols-2.0");
+
+  assert.ok(model, "Seedance 2.0 model should be configured");
+  assert.equal(model.audio, "optional");
+  assert.equal(
+    JSON.stringify(model.mode),
+    JSON.stringify(["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]]),
+  );
+
+  const video = await exports.videoRequest(
+    {
+      duration: 11,
+      resolution: "720p",
+      aspectRatio: "16:9",
+      prompt: "参考图片1的人物、视频1的运镜和音频1的节奏",
+      referenceList: [
+        { type: "image", sourceType: "base64", base64: "data:image/png;base64,aW1hZ2U=" },
+        { type: "video", sourceType: "base64", base64: "data:video/mp4;base64,dmlkZW8=" },
+        { type: "audio", sourceType: "base64", base64: "data:audio/mpeg;base64,YXVkaW8=" },
+      ],
+      audio: true,
+      mode: ["imageReference:9", "videoReference:3", "audioReference:3"],
+    },
+    model,
+  );
+
+  assert.equal(video, "data:video/mp4;base64,dmlkZW8=");
+  assert.deepEqual(urlConversions, ["https://mock.example/seedance.mp4"]);
+
+  const uploads = httpCalls.filter((call) => call.method === "POST" && call.url.endsWith("/files"));
+  assert.equal(uploads.length, 3);
+  assert.equal(uploads[0].options.headers.Authorization, "Bearer test-key");
+  assert.equal(uploads[0].body.entries[0].options.filename, "toonflow-seedance-reference-1.png");
+  assert.equal(uploads[1].body.entries[0].options.filename, "toonflow-seedance-reference-2.mp4");
+  assert.equal(uploads[2].body.entries[0].options.filename, "toonflow-seedance-reference-3.mp3");
+
+  const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/contents/generations/tasks"));
+  assert.equal(submit.url, "https://ai.t8star.org/seedance/v3/contents/generations/tasks");
+  assert.equal(submit.options.headers.Authorization, "Bearer test-key");
+  assert.equal(submit.body.model, "sdols-2.0");
+  assert.equal(submit.body.duration, 11);
+  assert.equal(submit.body.ratio, "16:9");
+  assert.equal(submit.body.resolution, "720p");
+  assert.equal(submit.body.generate_audio, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(submit.body.content)), [
+    { type: "text", text: "参考图片1的人物、视频1的运镜和音频1的节奏" },
+    { type: "image_url", image_url: { url: "https://cdn.mock/reference-1" }, role: "reference_image" },
+    { type: "video_url", video_url: { url: "https://cdn.mock/reference-2" }, role: "reference_video" },
+    { type: "audio_url", audio_url: { url: "https://cdn.mock/reference-3" }, role: "reference_audio" },
+  ]);
+
+  const polls = httpCalls.filter((call) => call.method === "GET");
+  assert.equal(polls.length, 2);
+  assert.equal(polls[0].url, "https://ai.t8star.org/seedance/v3/contents/generations/tasks/seedance-task-1");
+});
+
+test("uploads and sends a Seedance 2.0 first frame", async () => {
+  const { exports, httpCalls } = loadVendor();
+  exports.vendor.inputValues.apiKey = "test-key";
+  const model = exports.vendor.models.find((item) => item.modelName === "sdols-2.0");
+
+  await exports.videoRequest(
+    {
+      duration: 5,
+      resolution: "720p",
+      aspectRatio: "9:16",
+      prompt: "从首帧画面开始，人物缓慢转身",
+      referenceList: [{ type: "image", sourceType: "base64", base64: "data:image/jpeg;base64,aW1hZ2U=" }],
+      audio: false,
+      mode: "startFrameOptional",
+    },
+    model,
+  );
+
+  const upload = httpCalls.find((call) => call.method === "POST" && call.url.endsWith("/files"));
+  assert.equal(upload.body.entries[0].options.filename, "toonflow-seedance-reference-1.jpg");
+  const submit = httpCalls.find((call) => call.method === "POST" && call.url.includes("/contents/generations/tasks"));
+  assert.deepEqual(JSON.parse(JSON.stringify(submit.body.content)), [
+    { type: "text", text: "从首帧画面开始，人物缓慢转身" },
+    { type: "image_url", image_url: { url: "https://cdn.mock/reference-1" }, role: "first_frame" },
+  ]);
+  assert.equal(submit.body.generate_audio, false);
 });
 
 test("requires a first-frame image for Grok 1.5 video", async () => {

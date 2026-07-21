@@ -1,6 +1,6 @@
 /**
  * Toonflow AI供应商模板 - 贞贞的AI工坊
- * @version 2.1
+ * @version 2.3
  */
 
 // ============================================================
@@ -123,11 +123,11 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "zhenzhen",
-  version: "2.1",
+  version: "2.3",
   author: "Toonflow",
   name: "贞贞的AI工坊",
   description:
-    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s 单图生视频。模型权限取决于账号地区和令牌分组；其他文本模型请按控制台显示的模型 ID 手动添加。",
+    "OpenAI 兼容接口，已适配 Grok 1.5 Video 15s 与 Seedance 2.0 文生、首帧及多参考生视频。模型权限取决于账号地区和令牌分组。",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true },
     {
@@ -152,6 +152,14 @@ const vendor: VendorConfig = {
       audio: false,
       durationResolutionMap: [{ duration: [15], resolution: ["720p"] }],
     },
+    {
+      name: "Seedance 2.0",
+      modelName: "sdols-2.0",
+      type: "video",
+      mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
+      audio: "optional",
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["720p"] }],
+    },
   ],
 };
 
@@ -165,6 +173,8 @@ const getApiKey = (): string => {
 };
 
 const getBaseUrl = (): string => vendor.inputValues.baseUrl.replace(/\/+$/, "");
+
+const getApiRoot = (): string => getBaseUrl().replace(/\/v1$/, "");
 
 const getErrorMessage = (error: any): string => {
   const responseData = error?.response?.data;
@@ -185,7 +195,121 @@ const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<str
   return "";
 };
 
+const uploadSeedanceReference = async (reference: ReferenceList, index: number, apiKey: string): Promise<string> => {
+  const defaultMime = { image: "image/png", video: "video/mp4", audio: "audio/mpeg" }[reference.type];
+  const mimeType = reference.base64.match(/^data:([^;]+);base64,/)?.[1] || defaultMime;
+  const extensions: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "video/mp4": "mp4",
+    "video/quicktime": "mov",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+  };
+  const formData = new FormData();
+  formData.append("file", decodeBase64(reference.base64), {
+    filename: `toonflow-seedance-reference-${index}.${extensions[mimeType] || "bin"}`,
+    contentType: mimeType,
+  });
+
+  let response: any;
+  try {
+    response = await axios.post(`${getBaseUrl()}/files`, formData, {
+      headers: { ...formData.getHeaders(), Authorization: `Bearer ${apiKey}` },
+    });
+  } catch (error) {
+    throw new Error(`Seedance参考素材上传失败：${getErrorMessage(error)}`);
+  }
+
+  const url = response.data?.url;
+  if (!url) throw new Error("Seedance参考素材上传失败：未返回文件地址");
+  return url;
+};
+
+const seedanceVideoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
+  const apiKey = getApiKey();
+  const taskUrl = `${getApiRoot()}/seedance/v3/contents/generations/tasks`;
+  const content: any[] = config.prompt ? [{ type: "text", text: config.prompt }] : [];
+
+  if (typeof config.mode === "string" && config.mode !== "text") {
+    const firstImage = config.referenceList?.find((item) => item.type === "image");
+    if (firstImage) {
+      const url = await uploadSeedanceReference(firstImage, 1, apiKey);
+      content.push({ type: "image_url", image_url: { url }, role: "first_frame" });
+    }
+  } else if (Array.isArray(config.mode)) {
+    const limits = { image: 9, video: 3, audio: 3 };
+    let uploadIndex = 0;
+    for (const type of ["image", "video", "audio"] as const) {
+      const references = (config.referenceList ?? []).filter((item) => item.type === type).slice(0, limits[type]);
+      for (const reference of references) {
+        const url = await uploadSeedanceReference(reference, ++uploadIndex, apiKey);
+        if (reference.type === "image") {
+          content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+        } else if (reference.type === "video") {
+          content.push({ type: "video_url", video_url: { url }, role: "reference_video" });
+        } else {
+          content.push({ type: "audio_url", audio_url: { url }, role: "reference_audio" });
+        }
+      }
+    }
+  }
+
+  const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  logger(`[Seedance视频] 提交任务，时长: ${config.duration}s，分辨率: ${config.resolution}`);
+  let createResponse: any;
+  try {
+    createResponse = await axios.post(
+      taskUrl,
+      {
+        model: model.modelName,
+        content,
+        generate_audio: config.audio !== false,
+        ratio: config.aspectRatio,
+        duration: config.duration,
+        resolution: config.resolution || "720p",
+        watermark: false,
+      },
+      { headers },
+    );
+  } catch (error) {
+    throw new Error(`Seedance视频任务创建失败：${getErrorMessage(error)}`);
+  }
+
+  const taskId = createResponse.data?.id;
+  if (!taskId) throw new Error("Seedance视频任务创建失败：未返回任务ID");
+
+  const result = await pollTask(
+    async (): Promise<PollResult> => {
+      const response = await axios.get(`${taskUrl}/${encodeURIComponent(taskId)}`, { headers });
+      const task = response.data;
+      logger(`[Seedance视频] 任务状态: ${task.status}`);
+      if (task.status === "succeeded") {
+        const videoUrl = Array.isArray(task.content)
+          ? task.content.find((item: any) => item.type === "video_url")?.video_url?.url
+          : task.content?.video_url;
+        return videoUrl
+          ? { completed: true, data: videoUrl }
+          : { completed: true, error: "Seedance视频任务已完成但未返回视频地址" };
+      }
+      if (["failed", "expired", "cancelled"].includes(task.status)) {
+        return { completed: true, error: task.error?.message || `Seedance视频生成失败：${task.status}` };
+      }
+      return { completed: false };
+    },
+    10000,
+    1800000,
+  );
+
+  if (result.error) throw new Error(result.error);
+  if (!result.data) throw new Error("Seedance视频生成超时");
+  return await urlToBase64(result.data);
+};
+
 const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<string> => {
+  if (model.modelName === "sdols-2.0") return await seedanceVideoRequest(config, model);
   if (model.modelName !== "grok-1.5-video-15s") throw new Error(`暂不支持视频模型 ${model.modelName}`);
   if (config.duration !== 15) throw new Error("Grok 1.5 Video 仅支持15秒时长");
 
@@ -257,7 +381,7 @@ const ttsRequest = async (config: TTSConfig, model: TTSModel): Promise<string> =
 };
 
 const checkForUpdates = async (): Promise<{ hasUpdate: boolean; latestVersion: string; notice: string }> => {
-  return { hasUpdate: false, latestVersion: "2.1", notice: "" };
+  return { hasUpdate: false, latestVersion: "2.3", notice: "" };
 };
 
 const updateVendor = async (): Promise<string> => {
