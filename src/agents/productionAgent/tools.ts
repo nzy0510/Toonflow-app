@@ -25,7 +25,9 @@ export const assetItemSchema = z.object({
 const storyboardSchema = z.object({
   id: z.number().describe("分镜ID，必须为真实id"),
   duration: z.number().describe("持续时长(秒)"),
-  prompt: z.string().describe("生成提示词"),
+  prompt: z.string().nullable().describe("分镜图生成提示词"),
+  videoDesc: z.string().nullable().optional().describe("文字分镜描述"),
+  shouldGenerateImage: z.number().optional().describe("是否需要生成分镜图，1为是，0为否"),
   associateAssetsIds: z.array(z.number()).describe("关联资产ID列表"),
   src: z.string().nullable().describe("分镜资源路径"),
   index: z.number().nullable().optional().describe("分镜排序字段"),
@@ -207,7 +209,7 @@ export default (toolCpnfig: ToolConfig) => {
       },
     }),
     generate_storyboard: tool({
-      description: "生成分镜图片",
+      description: "使用项目当前配置的图像模型生成分镜图片。若用户要求使用其他模型，必须先提示用户在项目设置中切换模型，不得静默使用当前模型代替。",
       inputSchema: jsonSchema<{ ids: number[] }>(
         z
           .object({

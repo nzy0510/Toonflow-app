@@ -65,7 +65,7 @@ const requestSchema = {
   model: z.string(),
   resolution: z.string(),
   id: z.number(),
-  type: z.enum(["role", "scene", "tool", "storyboard"]),
+  type: z.enum(["role", "scene", "tool"]),
   name: z.string(),
   prompt: z.string(),
   base64: z.string().optional().nullable(),
@@ -76,7 +76,7 @@ export default router.post("/", validateFields(requestSchema), async (req, res) 
 
   // 1. 查询项目 & 获取类型配置
   const project = await u.db("o_project").where("id", projectId).select("artStyle", "type", "intro").first();
-  if (!project) return res.status(500).send(success({ message: "项目为空" }));
+  if (!project) return res.status(404).send(error("项目不存在"));
 
   const cfg = assetTypeConfig[type as AssetType];
   if (!cfg) return res.status(400).send(error("不支持的类型"));
@@ -113,7 +113,7 @@ export default router.post("/", validateFields(requestSchema), async (req, res) 
         relatedObjects: JSON.stringify(relatedObjects),
       },
     );
-    aiImage.save(imagePath);
+    await aiImage.save(imagePath);
     // 5. 更新记录 & 返回结果
     const imageData = await u.db("o_image").where("id", imageId).select("*").first();
     if (!imageData) return res.status(500).send("资产已被删除");

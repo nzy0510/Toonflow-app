@@ -39,6 +39,7 @@ interface ImageConfig {
   prompt: string;
   size: "1K" | "2K" | "4K";
   aspectRatio: `${number}:${number}`;
+  referenceList?: { type: "image"; base64: string }[];
 }
 
 interface VideoConfig {
@@ -120,7 +121,7 @@ const vendor: VendorConfig = {
       name: "GPT Image 2",
       modelName: "gpt-image-2",
       type: "image",
-      mode: ["text"],
+      mode: ["text", "singleImage", "multiReference"],
     },
     {
       name: "Seedance 2 Beta 1080p",
@@ -372,6 +373,25 @@ const textRequest = (): never => {
 };
 
 const imageRequest = async (config: ImageConfig, model: ImageModel): Promise<string> => {
+  const imageReferences = (config.referenceList || []).filter((item) => item.type === "image" && item.base64);
+  if (imageReferences.length) {
+    const images = await Promise.all(imageReferences.map((item) => uploadReferenceAsset(item.base64, "image")));
+    const normalizedPrompt = (config.prompt || "").replace(/@(?:图片|图)(\d+)/g, "第$1张参考图");
+    const prompt = [
+      "参考图按传入顺序编号，提示词中的“第N张参考图”与图片数组第N项一一对应。严格保留角色参考图的人脸身份、五官、发型与服装，不得重新设计或替换人物。",
+      normalizedPrompt,
+    ].join("\n");
+    return requestImage("/image/edit", {
+      model: model.modelName,
+      image: images.length === 1 ? images[0] : images,
+      prompt,
+      n: 1,
+      response_format: "url",
+      size: getImageSize(config.size, config.aspectRatio),
+      source: "plugin",
+    });
+  }
+
   return requestImage("/image/generate", {
     model: model.modelName,
     prompt: config.prompt || "",

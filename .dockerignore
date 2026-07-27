@@ -14,3 +14,9 @@ env
 docs
 *.log
 .env*
+Accesskey.txt
+grokapi.txt
+kilingapi.txt
+.codegraph
+.understand-anything
+Toonflow-web-src

@@ -18,6 +18,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # dotenv environment variable files
 .env
+Accesskey.txt
+grokapi.txt
+kilingapi.txt
 .env.development.local
 .env.test.local
 .env.production.local
@@ -55,3 +58,8 @@ database.d.ts
 data/oss/*
 data/test.sqlite
 version.txt
+
+# Local agent indexes and separately managed frontend repository
+.codegraph/
+.understand-anything/
+Toonflow-web-src/

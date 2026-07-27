@@ -23,13 +23,11 @@ export default router.post(
     //获取风格
     const project = await u.db("o_project").where("id", projectId).select("artStyle", "type", "intro").first();
     //如果没有找到对应的项目，返回错误
-    if (!project) return res.status(500).send(success({ message: "项目为空" }));
-
-    await u.db("o_assets").where("id", assetsId).update({ promptState: "生成中" });
+    if (!project) return res.status(404).send(error("项目不存在"));
 
     //查询资产是否是衍生资产
     const assetsData = await u.db("o_assets").where("id", assetsId).select("assetsId").first();
-    if (!assetsData) return { code: 500, message: "资产不存在" };
+    if (!assetsData) return res.status(404).send(error("资产不存在"));
     const typeConfig: Record<string, { promptKey: string; itemType: ItemType; label: string; nameLabel: string; visualManual: string }> = {
       role: {
         promptKey: "role-polish",
@@ -55,12 +53,12 @@ export default router.post(
     };
 
     const config = typeConfig[type];
-    if (!config) return res.status(500).send(error("不支持的类型"));
-    if (!config.visualManual) return res.status(500).send(error("视觉手册未定义"));
+    if (!config) return res.status(400).send(error("不支持的类型"));
     //获取到视觉手册
     const visualManual = await u.getArtPrompt(project.artStyle as string, "art_skills", config.visualManual);
-    if (!visualManual) return res.status(500).send(error("视觉手册未定义"));
+    if (!visualManual) return res.status(400).send(error("视觉手册未定义"));
     const systemPrompt = visualManual;
+    await u.db("o_assets").where("id", assetsId).update({ promptState: "生成中", promptErrorReason: "" });
     try {
       const { _output } = (await u.Ai.Text("universalAi").invoke({
         system: systemPrompt,
@@ -75,7 +73,7 @@ export default router.post(
         ],
       })) as any;
 
-      if (!_output) return res.status(500).send("失败");
+      if (!_output) throw new Error("未生成有效提示词");
       await u.db("o_assets").where("id", assetsId).update({ prompt: _output, promptState: "已完成" });
 
       res.status(200).send(success({ prompt: _output, assetsId }));
@@ -83,7 +81,7 @@ export default router.post(
       await u
         .db("o_assets")
         .where("id", assetsId)
-        .update({ promptState: "失败", promptErrorReason: u.error(e).message });
+        .update({ promptState: "生成失败", promptErrorReason: u.error(e).message });
       return res.status(500).send(error(e?.data?.error?.message ?? e?.message ?? "生成失败"));
     }
   },

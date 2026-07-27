@@ -2,7 +2,7 @@ import express from "express";
 import u from "@/utils";
 import { z } from "zod";
 import sharp from "sharp";
-import { success } from "@/lib/responseFormat";
+import { error, success } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
 import { Output } from "ai";
 const router = express.Router();
@@ -13,14 +13,20 @@ export default router.post(
     assetIds: z.array(z.number()),
     projectId: z.number(),
     scriptId: z.number(),
-    concurrentCount: z.number().min(1).optional(),
+    concurrentCount: z.number().int().min(1).optional(),
   }),
   async (req, res) => {
     const { assetIds, projectId, scriptId, concurrentCount = 5 } = req.body;
 
     const projectSettingData = await u.db("o_project").where("id", projectId).select("imageModel", "imageQuality", "artStyle").first();
+    if (!projectSettingData) return res.status(404).send(error("项目不存在"));
+    if (!projectSettingData.imageModel || !projectSettingData.imageQuality || !projectSettingData.artStyle) {
+      return res.status(400).send(error("项目的图片模型、图片质量或画风未配置完整"));
+    }
 
     const assetsDataArr = await u.db("o_assets").whereIn("id", assetIds).select("id", "describe", "name", "type", "assetsId");
+    const missingAssetIds = [...new Set(assetIds)].filter((id) => !assetsDataArr.some((asset) => asset.id === id));
+    if (missingAssetIds.length > 0) return res.status(404).send(error(`资产 ${missingAssetIds.join("、")} 不存在`));
     const parentIds = assetsDataArr.map((item) => item.assetsId).filter((id) => id !== null);
     const parentAssetsData = await u
       .db("o_assets")
@@ -65,27 +71,33 @@ export default router.post(
       await u.db("o_assets").where("id", item.id).update({ imageId: imageId });
     }
 
-    const imageData: { id: number; state: string; src: string }[] = [];
-    res.status(200).send(success("开始生成资产图片"));
+    res.status(200).send(
+      success(
+        assetsDataArr.map((item) => ({
+          id: item.id!,
+          state: "生成中",
+          src: "",
+        })),
+      ),
+    );
     const generateSingleAsset = async (item: any) => {
       const imageId = imageIdMap[item.id!];
-      const typeConfig = promptRecord[item.type!] || promptRecord["role"];
-
-      const { text } = await u.Ai.Text("universalAi").invoke({
-        system: `${typeConfig.prompt}`,
-        messages: [
-          {
-            role: "user",
-            content: `
+      try {
+        const typeConfig = promptRecord[item.type!] || promptRecord["role"];
+        const { text } = await u.Ai.Text("universalAi").invoke({
+          system: `${typeConfig.prompt}`,
+          messages: [
+            {
+              role: "user",
+              content: `
             父级资产描述: ${item.parentDescribe || "无详细描述"}
             当前资产描述: ${item.describe || "无详细描述"}`,
-          },
-        ],
-      });
+            },
+          ],
+        });
         await u.db("o_assets").where("id", item.id).update({ prompt: text });
 
-      const imageBase64 = imageUrlRecord[item.assetsId!] ? await u.oss.getImageBase64(imageUrlRecord[item.assetsId!]) : null;
-      try {
+        const imageBase64 = imageUrlRecord[item.assetsId!] ? await u.oss.getImageBase64(imageUrlRecord[item.assetsId!]) : null;
         const repeloadObj = {
           prompt: text,
           size: projectSettingData?.imageQuality as "1K" | "2K" | "4K",
@@ -127,8 +139,7 @@ export default router.post(
     // 按 concurrentCount 分批并发执行
     for (let i = 0; i < assetsDataArr.length; i += concurrentCount) {
       const batch = assetsDataArr.slice(i, i + concurrentCount);
-      const batchResults = await Promise.all(batch.map(generateSingleAsset));
-      imageData.push(...batchResults);
+      await Promise.all(batch.map(generateSingleAsset));
     }
   },
 );

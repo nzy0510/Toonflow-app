@@ -28,11 +28,14 @@ description: >-
 ### 执行流程
 
 1. 获取 `storyboard`
-2. 提取真实分镜 ID 列表
-3. 调用 `generate_storyboard_images({ ids: [真实分镜ID列表] })` 生成分镜图片（异步，发起即返回）
+2. 先筛选 `shouldGenerateImage=1` 的候选项；`shouldGenerateImage=0` 的文字分镜必须保留但不得送去生图
+3. 校验全部候选项的 `prompt` 非空；若有空值则停止并列出对应真实 ID，否则调用 `generate_storyboard_images({ ids: [候选项真实分镜ID列表] })` 生成分镜图片（异步，发起即返回）
+
+候选项为空时直接返回“当前没有待生成的分镜图”，不得使用全部分镜 ID 兜底。
 
 ### 约束
 
 - 前置条件：分镜面板已写入完成
 - 图片必须与分镜描述匹配
 - 仅使用 `storyboard` 中的真实分镜 ID，禁止编造或复用无效 ID
+- 允许同一面板同时存在需生成图和纯文字的分镜；不得把纯文字分镜强制改为生图

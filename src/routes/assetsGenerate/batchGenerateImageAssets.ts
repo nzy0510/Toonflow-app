@@ -65,7 +65,7 @@ const requestSchema = {
   items: z.array(
     z.object({
       id: z.number(),
-      type: z.enum(["role", "scene", "tool", "storyboard"]),
+      type: z.enum(["role", "scene", "tool"]),
       name: z.string(),
       prompt: z.string(),
       base64: z.string().optional().nullable(),
@@ -78,7 +78,12 @@ export default router.post("/", validateFields(requestSchema), async (req, res) 
 
   // 1. 查询项目
   const project = await u.db("o_project").where("id", projectId).select("artStyle", "type", "intro").first();
-  if (!project) return res.status(500).send(error("项目为空"));
+  if (!project) return res.status(404).send(error("项目不存在"));
+
+  const assetIds = items.map((item: { id: number }) => item.id) as number[];
+  const existingAssetIds = (await u.db("o_assets").whereIn("id", assetIds).pluck("id")) as number[];
+  const missingAssetIds = [...new Set(assetIds)].filter((id) => !existingAssetIds.includes(id));
+  if (missingAssetIds.length > 0) return res.status(404).send(error(`资产 ${missingAssetIds.join("、")} 不存在`));
 
   // 2. 逐条插入 o_image 占位记录，收集 imageId 列表
   const totalNovelId: number[] = [];
@@ -98,20 +103,18 @@ export default router.post("/", validateFields(requestSchema), async (req, res) 
   const tasks = items.map((item: { id: number; type: string; name: string; prompt: string; base64: string | null | undefined }, index: number) =>
     limit(async () => {
       const imageId = totalNovelId[index];
-      const data = await u.db("o_image").where("id", imageId).select("state").first();
-      if (data?.state === "生成失败") {
-        return;
-      }
-      const cfg = assetTypeConfig[item.type as AssetType];
-      if (!cfg) return;
-
-      await u.db("o_assets").where("id", item.id).update({ imageId });
-
-      const imagePath = `/${projectId}/${cfg.dir}/${uuidv4()}.jpg`;
-      const userPrompt = buildPrompt(cfg, project.artStyle ?? "", item.name, item.prompt);
-      const describe = `生成${cfg.label}图，名称：${item.name}，提示词：${item.prompt}`;
-      const relatedObjects = { id: item.id, projectId, type: cfg.label };
       try {
+        const data = await u.db("o_image").where("id", imageId).select("state").first();
+        if (!data || data.state === "生成失败") return;
+        const cfg = assetTypeConfig[item.type as AssetType];
+        if (!cfg) throw new Error("不支持的类型");
+
+        await u.db("o_assets").where("id", item.id).update({ imageId });
+
+        const imagePath = `/${projectId}/${cfg.dir}/${uuidv4()}.jpg`;
+        const userPrompt = buildPrompt(cfg, project.artStyle ?? "", item.name, item.prompt);
+        const describe = `生成${cfg.label}图，名称：${item.name}，提示词：${item.prompt}`;
+        const relatedObjects = { id: item.id, projectId, type: cfg.label };
         const aiImage = u.Ai.Image(model);
         await aiImage.run(
           {
@@ -127,10 +130,9 @@ export default router.post("/", validateFields(requestSchema), async (req, res) 
             relatedObjects: JSON.stringify(relatedObjects),
           },
         );
-        aiImage.save(imagePath);
+        await aiImage.save(imagePath);
 
         const imageData = await u.db("o_image").where("id", imageId).select("*").first();
-        if (!imageData) return res.status(500).send("资产已被删除");
         if (!imageData) return;
         if (imageData.state === "生成失败") return;
         await u

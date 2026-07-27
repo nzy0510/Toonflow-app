@@ -3,6 +3,7 @@ import u from "@/utils";
 import { z } from "zod";
 import { success } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
+import { inferReferenceMediaType } from "@/lib/videoPromptContext";
 const router = express.Router();
 
 interface VideoItem {
@@ -98,6 +99,8 @@ export default router.post(
         .leftJoin("o_assets", "o_assets2Storyboard.assetId", "o_assets.id")
         .leftJoin("o_image", "o_image.id", "o_assets.imageId")
         .whereIn("o_assets2Storyboard.storyboardId", storyIds as number[])
+        .orderBy("o_assets2Storyboard.storyboardId", "asc")
+        .orderBy("o_assets2Storyboard.rowid", "asc")
         .select("o_assets.*", "o_image.filePath", "o_assets2Storyboard.storyboardId");
 
       const queryAudioIds = [...assetDatas.map((i) => i.id!), ...assetDatas.map((i) => i.assetsId!)].filter(Boolean);
@@ -106,6 +109,7 @@ export default router.post(
         .leftJoin("o_assets", "o_assets.assetsId", "o_assetsRole2Audio.assetsAudioId")
         .leftJoin("o_image", "o_image.id", "o_assets.imageId")
         .whereIn("o_assetsRole2Audio.assetsRoleId", queryAudioIds)
+        .orderBy("o_assetsRole2Audio.rowid", "asc")
         .select(
           "o_assets.id",
           "o_assets.name",
@@ -116,40 +120,47 @@ export default router.post(
           "o_image.filePath",
         );
       const audioRecord: Record<string, any> = {};
-      await Promise.all(
-        assets2AudioData.map(async (i) => {
-          if (!audioRecord[i.assetsRoleId]) audioRecord[i.assetsRoleId] = [];
-          audioRecord[i.assetsRoleId].push({
-            id: i.id,
-            name: i.name,
-            describe: i.describe,
-            type: i.type,
-            fileType: "audio" as const,
-            sources: "assets",
-            prompt: i.prompt,
-            src: i.filePath ? await u.oss.getFileUrl(i.filePath) : "",
-          });
-        }),
+      const resolvedAudioData = await Promise.all(
+        assets2AudioData.map(async (i) => ({
+          id: i.id,
+          name: i.name,
+          describe: i.describe,
+          type: i.type,
+          fileType: "audio" as const,
+          sources: "assets",
+          prompt: i.prompt,
+          assetsRoleId: i.assetsRoleId,
+          src: i.filePath ? await u.oss.getFileUrl(i.filePath) : "",
+        })),
       );
+      resolvedAudioData.forEach((item) => {
+        if (!audioRecord[item.assetsRoleId]) audioRecord[item.assetsRoleId] = [];
+        audioRecord[item.assetsRoleId].push(item);
+      });
 
-      await Promise.all(
-        assetDatas.map(async (i) => {
-          const item = {
-            id: i.id,
-            name: i.name,
-            describe: i.describe,
-            type: i.type,
-            fileType: "image" as const,
-            sources: "assets",
-            src: i.filePath ? await u.oss.getSmallImageUrl(i.filePath) : "",
-          };
-          const sid = i.storyboardId as number;
-          if (!otherDataMap[sid]) otherDataMap[sid] = [];
-          otherDataMap[sid].push(item);
-          if (audioRecord[i.id]) otherDataMap[sid].push(...audioRecord[i.id]);
-          if (audioRecord[i.assetsId]) otherDataMap[sid].push(...audioRecord[i.assetsId]);
-        }),
+      const resolvedAssetData = await Promise.all(
+        assetDatas.map(async (i) => ({
+          asset: i,
+          src: i.filePath ? await u.oss.getSmallImageUrl(i.filePath) : "",
+        })),
       );
+      resolvedAssetData.forEach(({ asset, src }) => {
+        const item = {
+          id: asset.id,
+          name: asset.name,
+          describe: asset.describe,
+          prompt: asset.prompt,
+          type: asset.type,
+          fileType: inferReferenceMediaType(asset.filePath, asset.type),
+          sources: "assets",
+          src,
+        };
+        const sid = asset.storyboardId as number;
+        if (!otherDataMap[sid]) otherDataMap[sid] = [];
+        otherDataMap[sid].push(item);
+        if (audioRecord[asset.id]) otherDataMap[sid].push(...audioRecord[asset.id]);
+        if (audioRecord[asset.assetsId]) otherDataMap[sid].push(...audioRecord[asset.assetsId]);
+      });
     }
 
     const trackData = await u.db("o_videoTrack").where({ projectId, scriptId });

@@ -153,10 +153,10 @@ async function withTaskRecord<T>(
   try {
     const result = await fn(modelName, false, 0);
 
-    taskRecord(1);
+    await taskRecord(1);
     return result;
   } catch (e) {
-    taskRecord(-1, u.error(e).message);
+    await taskRecord(-1, u.error(e).message);
     throw new Error(u.error(e).message);
   }
 }

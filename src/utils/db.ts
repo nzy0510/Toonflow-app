@@ -34,9 +34,18 @@ const db = knex({
   useNullAsDefault: true,
 });
 
-(async () => {
+export const dbReady = (async () => {
   await initDB(db);
   await fixDB(db);
+  const interruptedReason = "服务已重启，原生成任务已中断，请重新生成";
+  await Promise.all([
+    db("o_storyboard").where("state", "生成中").update({ state: "生成失败", reason: interruptedReason }),
+    db("o_image").where("state", "生成中").update({ state: "生成失败", errorReason: interruptedReason }),
+    db("o_video").where("state", "生成中").update({ state: "生成失败", errorReason: interruptedReason }),
+    db("o_videoTrack").where("state", "生成中").update({ state: "生成失败", reason: interruptedReason }),
+    db("o_assets").where("promptState", "生成中").update({ promptState: "生成失败", promptErrorReason: interruptedReason }),
+    db("o_tasks").where("state", "进行中").update({ state: "生成失败", reason: interruptedReason }),
+  ]);
   if (process.env.NODE_ENV == "dev") initKnexType(db);
 })();
 

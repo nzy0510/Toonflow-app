@@ -15,7 +15,7 @@ export default router.post(
     storyboardIds: z.array(z.number()),
     projectId: z.number(),
     scriptId: z.number(),
-    concurrentCount: z.number().min(1).optional(),
+    concurrentCount: z.number().int().min(1).optional(),
     compulsory: z.boolean().optional(),
   }),
   async (req, res) => {
@@ -33,20 +33,36 @@ export default router.post(
       compulsory: boolean;
     } = req.body;
     if (!storyboardIds || storyboardIds.length === 0) return res.status(400).send(error("storyboardIds不能为空"));
-    // 当没有 storyboardIds 时，通过 AI 生成新的分镜面板数据
-    let finalStoryboardIds: number[] = storyboardIds || [];
     // shouldGenerateImage === 0 的分镜标记为「未生成」，其余标记为「生成中」
-    const storyboardData = await u.db("o_storyboard").where("scriptId", scriptId).where("projectId", projectId).whereIn("id", finalStoryboardIds);
-    if (!storyboardData.length) return res.status(500).send(error("未查到分镜数据"));
+    const storyboardData = await u.db("o_storyboard").where("scriptId", scriptId).where("projectId", projectId).whereIn("id", storyboardIds);
+    if (!storyboardData.length) return res.status(404).send(error("未查到分镜数据"));
     const storyIds = storyboardData.map((i) => i.id);
-    if (compulsory) {
-      await u.db("o_storyboard").whereIn("id", storyIds).where("scriptId", scriptId).update({ state: "生成中", shouldGenerateImage: 1 });
-    } else {
-      await u.db("o_storyboard").whereIn("id", storyIds).where("scriptId", scriptId).where("shouldGenerateImage", 0).update({ state: "未生成" });
-      await u.db("o_storyboard").whereIn("id", storyIds).where("scriptId", scriptId).where("shouldGenerateImage", 1).update({ state: "生成中" });
+    const generateList = compulsory ? storyboardData : storyboardData.filter((item) => item.shouldGenerateImage !== 0);
+    const missingPromptIds = generateList.filter((item) => !item.prompt?.trim()).map((item) => item.id);
+    if (missingPromptIds.length > 0) {
+      return res.status(400).send(error(`分镜 ${missingPromptIds.join("、")} 缺少图片提示词，请先补充提示词后再生成`));
     }
 
     const projectSettingData = await u.db("o_project").where("id", projectId).select("imageModel", "imageQuality", "artStyle", "videoRatio").first();
+    if (!projectSettingData?.imageModel || !projectSettingData.imageQuality || !projectSettingData.videoRatio) {
+      return res.status(400).send(error("项目的图片模型、图片质量或视频比例未配置完整"));
+    }
+
+    if (compulsory) {
+      await u
+        .db("o_storyboard")
+        .whereIn("id", storyIds)
+        .where({ scriptId, projectId })
+        .update({ state: "生成中", shouldGenerateImage: 1, reason: "" });
+    } else {
+      await u.db("o_storyboard").whereIn("id", storyIds).where({ scriptId, projectId }).where("shouldGenerateImage", 0).update({ state: "未生成" });
+      await u
+        .db("o_storyboard")
+        .whereIn("id", storyIds)
+        .where({ scriptId, projectId })
+        .where("shouldGenerateImage", 1)
+        .update({ state: "生成中", reason: "" });
+    }
 
     // 按 rowid 顺序查出每个 storyboard 关联的 assetId 有序列表
     const assets2StoryboardRows = await u
@@ -93,20 +109,26 @@ export default router.post(
 
     const generateTask = async (item: (typeof storyboardData)[number]) => {
       const repeloadObj = {
-        prompt: item.prompt!,
-        size: projectSettingData?.imageQuality as "1K" | "2K" | "4K",
-        aspectRatio: projectSettingData?.videoRatio as `${number}:${number}`,
+        prompt: item.prompt!.trim(),
+        size: projectSettingData.imageQuality as "1K" | "2K" | "4K",
+        aspectRatio: projectSettingData.videoRatio as `${number}:${number}`,
       };
       try {
-        const imageCls = await u.Ai.Image(projectSettingData?.imageModel as `${string}:${string}`).run(
+        const referenceImageIds = assetRecord[item.id!] || [];
+        const referenceList = await getAssetsImageBase64(referenceImageIds);
+        const imageCls = await u.Ai.Image(projectSettingData.imageModel as `${string}:${string}`).run(
           {
-            referenceList: await getAssetsImageBase64(assetRecord[item.id!] || []),
+            referenceList,
             ...repeloadObj,
           },
           {
             taskClass: "生成分镜图片",
             describe: "分镜图片生成",
-            relatedObjects: JSON.stringify(repeloadObj),
+            relatedObjects: JSON.stringify({
+              ...repeloadObj,
+              referenceImageIds,
+              referenceCount: referenceList.length,
+            }),
             projectId: projectId,
           },
         );
@@ -117,7 +139,8 @@ export default router.post(
           state: "已完成",
         });
       } catch (e) {
-        u.db("o_storyboard")
+        await u
+          .db("o_storyboard")
           .where("id", item.id)
           .update({
             filePath: "",
@@ -127,12 +150,6 @@ export default router.post(
       }
     };
     // 按 concurrentCount 控制并发数，分批执行；跳过 shouldGenerateImage === 0 的分镜
-    let generateList = [];
-    if (compulsory) {
-      generateList = storyboardData;
-    } else {
-      generateList = storyboardData.filter((item) => item.shouldGenerateImage !== 0);
-    }
     for (let i = 0; i < generateList.length; i += concurrentCount) {
       const batch = generateList.slice(i, i + concurrentCount);
       await Promise.all(batch.map(generateTask));

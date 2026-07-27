@@ -6,7 +6,14 @@ import { success, error } from "@/lib/responseFormat";
 import { validateFields } from "@/middleware/middleware";
 import fs from "fs/promises";
 import path from "path";
-import { getTrackStoryboards, getVideoPromptOutputConstraint, isSeedance2Model } from "@/lib/videoPromptContext";
+import {
+  buildVideoPromptReferenceContext,
+  getLinkedAudioAssetIds,
+  getTrackStoryboards,
+  getVideoPromptAssetConsistencyConstraint,
+  getVideoPromptOutputConstraint,
+  isSeedance2Model,
+} from "@/lib/videoPromptContext";
 const router = express.Router();
 
 export default router.post(
@@ -20,13 +27,14 @@ export default router.post(
           z.object({
             id: z.number(),
             sources: z.string(),
+            fileType: z.enum(["image", "video", "audio"]).optional(),
           }),
         ),
       }),
     ),
     mode: z.string(),
     model: z.string(),
-    concurrentCount: z.number().optional(), //并发数
+    concurrentCount: z.number().int().min(1).optional(), //并发数
   }),
   async (req, res) => {
     const { trackData, projectId, mode, model, concurrentCount = 5 } = req.body;
@@ -34,6 +42,7 @@ export default router.post(
       // 预加载公共数据
       const [id, modelData] = model.split(/:(.+)/);
       const projectData = await u.db("o_project").select("*").where({ id: projectId }).first();
+      if (!projectData) return res.status(404).send(error("项目不存在"));
       const videoPrompt = await u.db("o_prompt").where("type", "videoPromptGeneration").first();
       let videoPromptGeneration = "" as string | undefined;
 
@@ -90,6 +99,7 @@ export default router.post(
 
       const outputConstraint = getVideoPromptOutputConstraint(model);
       if (outputConstraint) videoPromptGeneration = `${videoPromptGeneration ?? ""}\n\n${outputConstraint}`;
+      videoPromptGeneration = `${videoPromptGeneration ?? ""}\n\n${getVideoPromptAssetConsistencyConstraint()}`;
 
       const artStyle = projectData?.artStyle || "无";
       const visualManual = u.getArtPrompt(artStyle, "art_skills", "art_storyboard_video");
@@ -99,26 +109,36 @@ export default router.post(
           "id",
           trackData.map((t: { trackId: number }) => t.trackId),
         )
-        .update({ state: "生成中" });
+        .where("projectId", projectId)
+        .update({ state: "生成中", reason: "" });
       // 并发控制：每个 track 独立走 查询→拼装→AI调用→更新 流程
       const limit = pLimit(concurrentCount ?? 5);
-      const tasks = trackData.map((track: { trackId: number; info: { id: number; sources: string }[] }) =>
+      const tasks = trackData.map((track: { trackId: number; info: { id: number; sources: string; fileType?: "image" | "video" | "audio" }[] }) =>
         limit(async () => {
           try {
           // 查询参数
           const images = await Promise.all(
             track.info
               .filter((item: { sources: string }) => item.sources === "assets")
-              .map(async (item: { id: number; sources: string }) => {
+              .map(async (item: { id: number; sources: string; fileType?: "image" | "video" | "audio" }) => {
                 // 查询素材
                 const assetsData = await u
                   .db("o_assets")
                   .leftJoin("o_image", "o_image.id", "o_assets.imageId")
                   .where("o_assets.id", item.id)
-                  .select("o_assets.id", "o_assets.type", "o_assets.name", "o_image.filePath")
+                  .where("o_assets.projectId", projectId)
+                  .select(
+                    "o_assets.id",
+                    "o_assets.type",
+                    "o_assets.name",
+                    "o_assets.describe",
+                    "o_assets.prompt",
+                    "o_image.filePath",
+                  )
                   .first();
                 return {
                   ...assetsData,
+                  mediaType: item.fileType,
                   _type: "assets",
                 };
               }),
@@ -128,6 +148,12 @@ export default router.post(
           const assets: any[] = [];
           const storyboard = await getTrackStoryboards(u.db, track.trackId, projectId);
           if (!storyboard.length) throw new Error("当前视频轨道没有可用的分镜文字");
+          const selectedStoryboardIds = new Set(
+            track.info.filter((item) => item.sources === "storyboard").map((item) => item.id),
+          );
+          const storyboardReferences = storyboard.filter(
+            (item) => selectedStoryboardIds.has(item.id) && Boolean(item.filePath),
+          );
           for (const item of images) {
             if (!item) continue;
             if (item._type === "assets")
@@ -135,16 +161,18 @@ export default router.post(
                 id: item.id,
                 type: item.type,
                 name: item.name,
+                describe: item.describe,
+                prompt: item.prompt,
                 filePath: item.filePath,
+                mediaType: item.mediaType,
               });
           }
 
+          const assetsAudioRecord = await getLinkedAudioAssetIds(u.db, assets);
+
           const content = `
           **模型名称**：${modelData},
-          **资产信息**（角色、场景、道具、音频):${assets
-            .filter((i: any) => i.filePath)
-            .map((i: any) => `[${i.id},${i.type},${i.name}]`)
-            .join("，")},
+          ${buildVideoPromptReferenceContext(assets, storyboardReferences, assetsAudioRecord)},
           **分镜信息**：${storyboard.map(
             (i: any) => `<storyboardItem
   videoDesc='${i.videoDesc}'
@@ -169,7 +197,7 @@ export default router.post(
               ],
             });
 
-            await u.db("o_videoTrack").where({ id: track.trackId }).update({
+            await u.db("o_videoTrack").where({ id: track.trackId, projectId }).update({
               prompt: text,
               state: "已完成",
             });
@@ -178,7 +206,7 @@ export default router.post(
           } catch (e: any) {
             await u
               .db("o_videoTrack")
-              .where({ id: track.trackId })
+              .where({ id: track.trackId, projectId })
               .update({ state: "生成失败", reason: u.error(e).message });
           }
         }),

@@ -107,6 +107,7 @@ declare const zipImage: (base64: string, size: number) => Promise<string>;
 declare const zipImageResolution: (base64: string, w: number, h: number) => Promise<string>;
 declare const mergeImages: (base64Arr: string[], maxSize?: string) => Promise<string>;
 declare const urlToBase64: (url: string) => Promise<string>;
+declare const decodeBase64: (value: string) => any;
 declare const pollTask: (fn: () => Promise<PollResult>, interval?: number, timeout?: number) => Promise<PollResult>;
 declare const createOpenAI: any;
 declare const createDeepSeek: any;
@@ -133,10 +134,10 @@ declare const exports: {
 
 const vendor: VendorConfig = {
   id: "volcengine",
-  version: "2.4",
+  version: "3.1",
   author: "leeqi",
   name: "火山引擎(豆包)",
-  description: "火山引擎豆包大模型，支持文本、图片生成、视频生成等能力。\n\n需要在[火山引擎控制台](https://console.volcengine.com/ark)获取API密钥。",
+  description: "火山引擎豆包大模型，支持文本、图片与视频生成等能力。\n\n需要在[火山引擎控制台](https://console.volcengine.com/ark)获取API密钥。",
   icon: "",
   inputs: [
     { key: "apiKey", label: "API密钥", type: "password", required: true, placeholder: "火山引擎API Key" },
@@ -213,12 +214,13 @@ const vendor: VendorConfig = {
     },
     // ===================== 视频生成模型 =====================
     {
-      name: "Seedance-2.0(音画同生)",
+      name: "Seedance-2.0(按量·音画同生)",
       modelName: "doubao-seedance-2-0-260128",
       type: "video",
       mode: ["text", "startFrameOptional", ["imageReference:9", "videoReference:3", "audioReference:3"]],
       audio: "optional",
-      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p"] }],
+      // 标准 Ark 按量 API：支持 4～15 秒与 480p / 720p / 1080p。
+      durationResolutionMap: [{ duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], resolution: ["480p", "720p", "1080p"] }],
     },
     {
       name: "Seedance-2.0-Fast(音画同生)",
@@ -532,40 +534,28 @@ const videoRequest = async (config: VideoConfig, model: VideoModel): Promise<str
         break;
     }
   } else if (Array.isArray(config.mode)) {
-    // 多模态参考模式：按类型分别提取并添加
-    const imageRefs = config.referenceList?.filter((r) => r.type === "image") ?? [];
-    const videoRefs = config.referenceList?.filter((r) => r.type === "video") ?? [];
-    const audioRefs = config.referenceList?.filter((r) => r.type === "audio") ?? [];
-
+    // Seedance 按媒体类型分别编号（@图片N / @视频N / @音频N），请求也必须按类型分组。
+    const limits: Partial<Record<ReferenceList["type"], number>> = {};
     for (const refDef of config.mode) {
-      if (typeof refDef === "string") {
-        if (refDef.startsWith("imageReference:")) {
-          const maxCount = parseInt(refDef.split(":")[1], 10);
-          for (const ref of imageRefs.slice(0, maxCount)) {
-            content.push({
-              type: "image_url",
-              image_url: { url: ref.base64 },
-              role: "reference_image",
-            });
-          }
-        } else if (refDef.startsWith("videoReference:")) {
-          const maxCount = parseInt(refDef.split(":")[1], 10);
-          for (const ref of videoRefs.slice(0, maxCount)) {
-            content.push({
-              type: "video_url",
-              video_url: { url: ref.base64 },
-              role: "reference_video",
-            });
-          }
-        } else if (refDef.startsWith("audioReference:")) {
-          const maxCount = parseInt(refDef.split(":")[1], 10);
-          for (const ref of audioRefs.slice(0, maxCount)) {
-            content.push({
-              type: "audio_url",
-              audio_url: { url: ref.base64 },
-              role: "reference_audio",
-            });
-          }
+      if (typeof refDef !== "string") continue;
+      const match = refDef.match(/^(image|video|audio)Reference:(\d+)$/);
+      if (match) limits[match[1] as ReferenceList["type"]] = Number(match[2]);
+    }
+    for (const referenceType of ["image", "video", "audio"] as const) {
+      const limit = limits[referenceType] ?? 0;
+      if (limit <= 0) continue;
+      let count = 0;
+
+      for (const ref of config.referenceList ?? []) {
+        if (ref.type !== referenceType || count >= limit) continue;
+        count += 1;
+
+        if (ref.type === "image") {
+          content.push({ type: "image_url", image_url: { url: ref.base64 }, role: "reference_image" });
+        } else if (ref.type === "video") {
+          content.push({ type: "video_url", video_url: { url: ref.base64 }, role: "reference_video" });
+        } else {
+          content.push({ type: "audio_url", audio_url: { url: ref.base64 }, role: "reference_audio" });
         }
       }
     }

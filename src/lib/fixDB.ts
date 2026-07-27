@@ -1,4 +1,3 @@
-import u from "@/utils";
 import path from "path";
 import fs from "fs";
 import { Knex } from "knex";
@@ -8,7 +7,23 @@ import rawVendorData from "./vendor.json";
 
 const vendorData = rawVendorData as Record<string, string>;
 
+function isVersionLessThan(current: string, target: string): boolean {
+  const currentParts = current.split(".").map((part) => Number(part));
+  const targetParts = target.split(".").map((part) => Number(part));
+  const length = Math.max(currentParts.length, targetParts.length);
+
+  for (let index = 0; index < length; index += 1) {
+    const currentPart = currentParts[index] ?? 0;
+    const targetPart = targetParts[index] ?? 0;
+    if (currentPart !== targetPart) return currentPart < targetPart;
+  }
+
+  return false;
+}
+
 export default async (knex: Knex): Promise<void> => {
+  // 延迟加载聚合工具，避免 db -> fixDB -> utils -> db 的静态循环依赖。
+  const u = (await import("@/utils")).default;
   const addColumn = async (table: string, column: string, type: string) => {
     if (!(await knex.schema.hasTable(table))) return;
     if (!(await knex.schema.hasColumn(table, column))) {
@@ -68,9 +83,9 @@ export default async (knex: Knex): Promise<void> => {
   await addColumn("o_assets", "audioBindState", "integer");
   await addColumn("o_modelPrompt", "fileName", "string");
   await addColumn("o_modelPrompt", "path", "string");
-  const vendorDataSelect = await u.db("o_vendorConfig").whereIn("id", ["deepseek", "atlascloud"]).select("*");
+  const vendorDataSelect = await db("o_vendorConfig").whereIn("id", ["deepseek", "atlascloud"]).select("*");
   if (!vendorDataSelect.find((i) => i.id == "deepseek")) {
-    await u.db("o_vendorConfig").insert({
+    await db("o_vendorConfig").insert({
       id: "deepseek",
       inputValues: "{}",
       models: "[]",
@@ -78,7 +93,7 @@ export default async (knex: Knex): Promise<void> => {
     });
   }
   if (!vendorDataSelect.find((i) => i.id == "atlascloud")) {
-    await u.db("o_vendorConfig").insert({
+    await db("o_vendorConfig").insert({
       id: "atlascloud",
       inputValues: "{}",
       models: "[]",
@@ -94,16 +109,15 @@ export default async (knex: Knex): Promise<void> => {
       data: `你是一个音色匹配助手。\n你的任务是：根据给定角色资产的名称与描述，从候选音频列表中选出最合适的音色。\n匹配规则：\n1. 优先根据角色性别、年龄、性格等特征与音色描述进行语义匹配；\n2. 同一角色仅可匹配一个音色；\n3. 若候选列表中没有合适的音色，则无需返回 audioId；`,
     });
   //检测o_setting是否有agentUseMode
-  const agentUserMode = await u.db("o_setting").where("key", "agentUseMode").first();
+  const agentUserMode = await db("o_setting").where("key", "agentUseMode").first();
   if (!agentUserMode) {
-    const allDeployData = await u
-      .db("o_agentDeploy")
+    const allDeployData = await db("o_agentDeploy")
       .leftJoin("o_vendorConfig", "o_vendorConfig.id", "o_agentDeploy.vendorId")
       .select("o_agentDeploy.*");
     const advancedData = allDeployData.filter((item: any) => item.key?.includes(":"));
     const notValModelData = advancedData.filter((item) => !item.modelName);
 
-    await u.db("o_setting").insert({
+    await db("o_setting").insert({
       key: "agentUseMode",
       value: notValModelData.length ? "0" : "1",
     });
@@ -167,7 +181,7 @@ export default async (knex: Knex): Promise<void> => {
   for (const id of defList) {
     if (!existingIds.includes(id)) {
       const tsCode = vendorData[`${id}.ts`];
-      if (tsCode) await tempOnsert(tsCode);
+      if (tsCode) await tempOnsert(tsCode, u);
     }
   }
 
@@ -179,7 +193,7 @@ export default async (knex: Knex): Promise<void> => {
   await dropColumn("o_vendorConfig", "createTime");
 
   const volcengineVer = await u.vendor.getVendor("volcengine").version;
-  if (Number(volcengineVer) < 2.4) {
+  if (isVersionLessThan(volcengineVer, "3.1")) {
     u.vendor.writeCode("volcengine", vendorData["volcengine.ts"]);
   }
   const minimaxVer = await u.vendor.getVendor("minimax").version;
@@ -198,19 +212,23 @@ export default async (knex: Knex): Promise<void> => {
   if (Number(volcengineAgentPlanVoiceVer) < 1.1) {
     u.vendor.writeCode("volcengineAgentPlanVoice", vendorData["volcengineAgentPlanVoice.ts"]);
   }
+  const volcengineVoiceDesignVer = await u.vendor.getVendor("volcengineVoiceDesign").version;
+  if (isVersionLessThan(volcengineVoiceDesignVer, "1.1")) {
+    u.vendor.writeCode("volcengineVoiceDesign", vendorData["volcengineVoiceDesign.ts"]);
+  }
   const zhenzhenVer = await u.vendor.getVendor("zhenzhen").version;
   if (zhenzhenVer.localeCompare("2.9", undefined, { numeric: true }) < 0) {
     u.vendor.writeCode("zhenzhen", vendorData["zhenzhen.ts"]);
   }
 };
 
-async function tempOnsert(tsCode: string) {
+async function tempOnsert(tsCode: string, u: (typeof import("@/utils"))["default"]) {
   const jsCode = transform(tsCode, { transforms: ["typescript"] }).code;
   const exports = u.vm(jsCode);
   const vendor = exports.vendor;
-  const data = await u.db("o_vendorConfig").where("id", vendor.id).first();
+  const data = await db("o_vendorConfig").where("id", vendor.id).first();
   if (data) return;
-  await u.db("o_vendorConfig").insert({
+  await db("o_vendorConfig").insert({
     id: vendor.id,
     inputValues: JSON.stringify(vendor.inputValues ?? {}),
     models: JSON.stringify([]),

@@ -64,7 +64,7 @@ export async function runDecisionAI(ctx: AgentContext) {
   // const findData = models.find((i: any) => i.modelName == videoModelName);
   // const isRef = findData.mode.every((i: any) => Array.isArray(i));
 
-  const modelInfo = `项目使用的模型如下：\n图像模型：${imageModelName}\n视频模型：${videoModelName}\n多参：${isRef ? "是" : "否"}`;
+  const modelInfo = `项目使用的模型如下：\n图像模型：${projectInfo.imageModel}（模型名：${imageModelName}）\n视频模型：${projectInfo.videoModel}（模型名：${videoModelName}）\n多参：${isRef ? "是" : "否"}`;
 
   const mem = buildMemPrompt(await memory.get(text));
 
@@ -161,7 +161,7 @@ async function createSubAgent(parentCtx: AgentContext) {
   }
   const isRef = Array.isArray(videoMode) ? true : false;
 
-  const modelInfo = `项目使用的模型如下：\n图像模型：${imageModelName}\n视频模型：${videoModelName}\n多参：${isRef ? "是" : "否"}`;
+  const modelInfo = `项目使用的模型如下：\n图像模型：${projectInfo.imageModel}（模型名：${imageModelName}）\n视频模型：${projectInfo.videoModel}（模型名：${videoModelName}）\n多参：${isRef ? "是" : "否"}`;
 
   // const run_sub_agent_execution = tool({
   //   description: "执行层子Agent，负责衍生资产、",
@@ -296,6 +296,24 @@ async function createSubAgent(parentCtx: AgentContext) {
 
   const productionSkills = await useProductionSkills(projectInfo?.artStyle!, projectInfo?.directorManual!);
 
+  // 多参考模式分镜图建议（只读）
+  const run_sub_agent_storyboard_recommendation = tool({
+    description: "分析多参考模式下值得生成分镜图的片段并给出建议",
+    inputSchema: jsonSchema<{ prompt: string }>(promptInput),
+    execute: async ({ prompt }) => {
+      const skill = path.join(u.getPath("skills"), "production_execution_storyboard_recommendation.md");
+      const systemPrompt = await fs.promises.readFile(skill, "utf-8");
+      return runAgent({
+        key: "productionAgent:storyboardPanelAgent",
+        prompt,
+        system: systemPrompt,
+        name: "执行导演",
+        memoryKey: "assistant:execution",
+        messages: [{ role: "user", content: prompt }],
+      });
+    },
+  });
+
   //分镜面板写入
   const run_sub_agent_storyboard_panel = tool({
     description: "运行执行subAgent来完成分镜面板写入相关任务",
@@ -368,6 +386,7 @@ async function createSubAgent(parentCtx: AgentContext) {
     run_sub_agent_generate_assets,
     run_sub_agent_director_plan,
     run_sub_agent_storyboard_gen,
+    run_sub_agent_storyboard_recommendation,
     run_sub_agent_storyboard_panel,
     run_sub_agent_storyboard_table,
     run_sub_agent_supervision,
